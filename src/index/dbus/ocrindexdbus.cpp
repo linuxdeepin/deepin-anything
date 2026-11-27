@@ -126,7 +126,7 @@ void OcrIndexDBusPrivate::handleSilentStart()
 
         if (!q->IndexDatabaseExists()) {
             qInfo() << "OcrIndexDBus: Index database does not exist, starting create task for:" << pathsToProcess;
-            runtime->taskManager()->startTask(IndexTask::Type::Create, pathsToProcess);
+            runtime->taskManager()->startTask(IndexTask::Type::Create, pathsToProcess, IndexTask::Grade::None, true);
             return;
         }
 
@@ -205,13 +205,13 @@ void OcrIndexDBus::SetEnabled(bool enabled)
 bool OcrIndexDBus::CreateIndexTask(const QStringList &paths, const QVariantMap &options)
 {
     Q_UNUSED(options)
-    return d->runtime->taskManager()->startTask(IndexTask::Type::Create, paths);
+    return d->runtime->taskManager()->startTask(IndexTask::Type::Create, paths, IndexTask::Grade::None, true);
 }
 
 bool OcrIndexDBus::UpdateIndexTask(const QStringList &paths, const QVariantMap &options)
 {
     Q_UNUSED(options)
-    return d->runtime->taskManager()->startTask(IndexTask::Type::Update, paths);
+    return d->runtime->taskManager()->startTask(IndexTask::Type::Update, paths, IndexTask::Grade::None, true);
 }
 
 bool OcrIndexDBus::StopCurrentTask()

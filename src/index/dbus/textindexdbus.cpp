@@ -120,7 +120,7 @@ void TextIndexDBusPrivate::handleSilentStart()
         // 1. 首先检查索引数据库是否存在
         if (!q->IndexDatabaseExists()) {
             qInfo() << "TextIndexDBus: Index database does not exist, starting create task for:" << pathsToProcess;
-            runtime->taskManager()->startTask(IndexTask::Type::Create, pathsToProcess);
+            runtime->taskManager()->startTask(IndexTask::Type::Create, pathsToProcess, IndexTask::Grade::None, true);
             return;
         }
 
@@ -206,13 +206,13 @@ void TextIndexDBus::SetEnabled(bool enabled)
 bool TextIndexDBus::CreateIndexTask(const QStringList &paths, const QVariantMap &options)
 {
     Q_UNUSED(options)
-    return d->runtime->taskManager()->startTask(IndexTask::Type::Create, paths);
+    return d->runtime->taskManager()->startTask(IndexTask::Type::Create, paths, IndexTask::Grade::None, true);
 }
 
 bool TextIndexDBus::UpdateIndexTask(const QStringList &paths, const QVariantMap &options)
 {
     Q_UNUSED(options)
-    return d->runtime->taskManager()->startTask(IndexTask::Type::Update, paths);
+    return d->runtime->taskManager()->startTask(IndexTask::Type::Update, paths, IndexTask::Grade::None, true);
 }
 
 bool TextIndexDBus::StopCurrentTask()
