@@ -59,7 +59,15 @@ static void journalMessageHandler(QtMsgType type, const QMessageLogContext &cont
     // (this handler), which would shadow the real source location. Call the
     // underlying sd_journal_send_with_location directly so the location fields
     // point at the original qDebug/qWarning/... call site instead.
-    const QByteArray msgField = QByteArrayLiteral("MESSAGE=") + message;
+    //
+    // sd_journal_send_with_location treats the MESSAGE field as a printf-style
+    // format string. A bare '%' in the message (e.g. from URL-encoded file
+    // paths like %E7%9F%B3) is interpreted as a conversion specifier, causing
+    // a crash when it tries to read non-existent variadic arguments. Escape
+    // every '%' as '%%' so the literal character is preserved.
+    QByteArray escapedMessage = message;
+    escapedMessage.replace("%", "%%");
+    const QByteArray msgField = QByteArrayLiteral("MESSAGE=") + escapedMessage;
     char prioField[32];
     snprintf(prioField, sizeof(prioField), "PRIORITY=%d", priority);
 
