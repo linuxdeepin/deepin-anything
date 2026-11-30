@@ -308,14 +308,13 @@ void FSEventController::onFlushFinished()
         return;
     }
 
-    qDebug() << "FSEventController: Flush finished, processing events";
-
     // Check if we have any events to process
     if (m_collectedCreatedFiles.isEmpty() && m_collectedModifiedFiles.isEmpty()
         && m_collectedDeletedFiles.isEmpty() && m_collectedMovedFiles.isEmpty()) {
-        qDebug() << "FSEventController: No file system events to process";
         return;
     }
+
+    qDebug() << "FSEventController: Flush finished, processing events";
 
     qDebug() << "FSEventController: Processing file changes - Created:" << m_collectedCreatedFiles.size()
               << "Modified:" << m_collectedModifiedFiles.size()

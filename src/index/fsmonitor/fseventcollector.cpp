@@ -537,11 +537,13 @@ void FSEventCollectorPrivate::flushCollectedEvents()
     deletedDirectoriesMarker.clear();
     directoryHintCache.clear();
 
-    // Log statistics
-    qDebug() << "FSEventCollector: Flushing events - Created:" << created.size()
-              << "Deleted:" << deleted.size()
-              << "Modified:" << modified.size()
-              << "Moved:" << moved.size();
+    // Log event counts only when there are events to avoid noise
+    if (!created.isEmpty() || !deleted.isEmpty() || !modified.isEmpty() || !moved.isEmpty()) {
+        qDebug() << "FSEventCollector: Flushing events - Created:" << created.size()
+                  << "Deleted:" << deleted.size()
+                  << "Modified:" << modified.size()
+                  << "Moved:" << moved.size();
+    }
 
     // Emit signals with collected events (only if not empty)
     if (!created.isEmpty()) {
