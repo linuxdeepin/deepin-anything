@@ -16,6 +16,7 @@ pkg_check_modules(Lucene REQUIRED IMPORTED_TARGET liblucene++ liblucene++-contri
 pkg_check_modules(MOUNT REQUIRED mount IMPORTED_TARGET)
 pkg_check_modules(NL REQUIRED IMPORTED_TARGET libnl-3.0 libnl-genl-3.0)
 pkg_check_modules(GLIB REQUIRED IMPORTED_TARGET glib-2.0 gio-2.0)
+pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
 
 file(GLOB_RECURSE TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
@@ -30,6 +31,7 @@ anything_add_test(ut-anything-index
                    Qt6::Core Qt6::DBus Qt6::Gui Qt6::Concurrent
                    Dtk6::Core KF6::IdleTime
                    PkgConfig::Lucene PkgConfig::MOUNT PkgConfig::NL PkgConfig::GLIB
+                   PkgConfig::SYSTEMD
     INCLUDE_DIRS ${CMAKE_SOURCE_DIR}/src/index
                  ${CMAKE_SOURCE_DIR}/src/index/dbus
                  ${CMAKE_SOURCE_DIR}/src/extractor/libextractor
