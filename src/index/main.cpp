@@ -4,6 +4,7 @@
 
 #include "serviceentry.h"
 #include "idleexitmanager.h"
+#include "utils/journallogger.h"
 #include "utils/trustclient.h"
 
 #include <QGuiApplication>
@@ -16,7 +17,6 @@
 #include <malloc.h>
 #include <QDebug>
 #include <cstdlib>
-#include <systemd/sd-journal.h>
 
 #include <QDBusConnection>
 #include <QDBusServiceWatcher>
@@ -37,58 +37,9 @@ static void signalHandler(int sig)
 //   journalctl --user -t deepin-anything-index
 // or filtered by priority (journalctl --user -p). Messages keep their source
 // location as structured fields (CODE_FILE/CODE_LINE/CODE_FUNC).
-static int qtMsgTypeToJournalPriority(QtMsgType type)
-{
-    switch (type) {
-    case QtDebugMsg:    return LOG_DEBUG;
-    case QtInfoMsg:     return LOG_INFO;
-    case QtWarningMsg:  return LOG_WARNING;
-    case QtCriticalMsg: return LOG_CRIT;
-    case QtFatalMsg:    return LOG_ALERT;
-    default:            return LOG_INFO;
-    }
-}
-
-static void journalMessageHandler(QtMsgType type, const QMessageLogContext &context, const QString &msg)
-{
-    const QByteArray message = msg.toUtf8();
-    const int priority = qtMsgTypeToJournalPriority(type);
-
-    // Build the structured fields for the journal entry. sd_journal_send is a
-    // macro that auto-injects CODE_FILE/CODE_LINE/CODE_FUNC from the call site
-    // (this handler), which would shadow the real source location. Call the
-    // underlying sd_journal_send_with_location directly so the location fields
-    // point at the original qDebug/qWarning/... call site instead.
-    //
-    // sd_journal_send_with_location treats the MESSAGE field as a printf-style
-    // format string. A bare '%' in the message (e.g. from URL-encoded file
-    // paths like %E7%9F%B3) is interpreted as a conversion specifier, causing
-    // a crash when it tries to read non-existent variadic arguments. Escape
-    // every '%' as '%%' so the literal character is preserved.
-    QByteArray escapedMessage = message;
-    escapedMessage.replace("%", "%%");
-    const QByteArray msgField = QByteArrayLiteral("MESSAGE=") + escapedMessage;
-    char prioField[32];
-    snprintf(prioField, sizeof(prioField), "PRIORITY=%d", priority);
-
-    QByteArray fileField = QByteArrayLiteral("CODE_FILE=");
-    if (context.file)
-        fileField.append(context.file);
-    char lineField[32];
-    snprintf(lineField, sizeof(lineField), "CODE_LINE=%d", context.line);
-    QByteArray funcField = QByteArrayLiteral("CODE_FUNC=");
-    if (context.function)
-        funcField.append(context.function);
-
-    if (sd_journal_send_with_location(fileField.constData(), lineField,
-                                      funcField.constData(), msgField.constData(),
-                                      prioField, "SYSLOG_IDENTIFIER=deepin-anything-index",
-                                      nullptr) < 0) {
-        // Fallback for non-systemd environments (manual runs, tests).
-        fprintf(stderr, "deepin-anything-index[%d]: %s\n", priority, message.constData());
-        fflush(stderr);
-    }
-}
+// The message handler itself lives in utils/journallogger.cpp so it can be
+// unit-tested outside this binary (a static function here was unreachable from
+// the test suite, which is how the format-string crash below went unnoticed).
 
 int main(int argc, char *argv[])
 {
@@ -106,7 +57,7 @@ int main(int argc, char *argv[])
     mallopt(M_MMAP_THRESHOLD, 2 * 1024 * 1024);
     mallopt(M_TRIM_THRESHOLD, 256 * 1024);
 
-    qInstallMessageHandler(journalMessageHandler);
+    qInstallMessageHandler(anything_index::journalMessageHandler);
 
     // IdleMonitor relies on KIdleTime, whose poller plugins are tied to a QPA
     // platform integration (a QCoreApplication finds none). Run with the real
