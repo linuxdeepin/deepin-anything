@@ -330,8 +330,8 @@ std::optional<QByteArray> OcrExtractor::extract(const QString &filePath)
 
     const QString cleanedText = cleanRecognizedText(ocr->simpleResult());
     if (cleanedText.size() < 2) {
-        qDebug() << "OcrExtractor::extract: cleaned OCR result has less than 2 characters for:" << filePath;
-        return std::nullopt;
+        qDebug() << "OcrExtractor::extract: image has no extractable text for:" << filePath;
+        return QByteArray();
     }
 
     return cleanedText.toUtf8();
