@@ -1,3 +1,12 @@
+deepin-anything (7.1.3) unstable; urgency=medium
+
+  * fix: escape percent signs in journal message handler to prevent crash
+  * fix: submit journal fields via iovec to avoid printf parsing
+  * fix: suppress zero-event log noise in fs event collector
+  * fix: clear task queue before handleCorruptedIndex in onTaskFinished
+
+ -- Zhang Sheng <zhangsheng@uniontech.com>  Tue, 01 Dec 2026 20:46:15 +0800
+
 deepin-anything (7.1.2) unstable; urgency=medium
 
   * perf(index): bound incremental-task RSS with allocator pinning and boundary trim
