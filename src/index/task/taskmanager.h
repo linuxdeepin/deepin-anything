@@ -121,7 +121,7 @@ private:
     IndexTask::Grade gradeUpdateTask() const;
 
     // onTaskFinished sub-routines
-    bool handleCorruptedIndex(IndexTask::Type type, const HandlerResult &result, const QString &taskPath);
+    bool handleCorruptedIndex(IndexTask::Type type, const HandlerResult &result, const QString &taskPath, bool forceBypass = false);
     void handleRootPathFailure(bool success, bool interrupted, const QString &taskPath);
     void updateIndexStatusOnSuccess(IndexTask::Type type, const HandlerResult &result);
     void finalizeIndexState(IndexTask::Type type, const HandlerResult &result);
