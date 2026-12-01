@@ -974,8 +974,24 @@ void TaskManager::onTaskFinished(IndexTask::Type type, HandlerResult result)
     qInfo() << "[TaskManager::onTaskFinished] Task finished - type:" << static_cast<int>(type)
              << "path:" << taskPath << "success:" << result.success << "interrupted:" << result.interrupted;
 
+    // 在 handleCorruptedIndex / cleanupTask 置空 currentTask 之前捕获 forceBypass，
+    // 供 handleCorruptedIndex 传递给重建任务。
+    const bool wasForceBypass = currentTask->forceBypass();
+
+    // forceBypass 全量任务覆盖了所有路径上的增量变更。任务执行期间（尤其是
+    // 零文件场景下任务近乎瞬时完成），FS 事件触发的 FileList/MoveFileList
+    // 增量任务会被入队（forceBypass=false），这些任务对全量扫描的结果是
+    // 冗余的。必须在 handleCorruptedIndex 之前清除：handleCorruptedIndex
+    // 可能启动重建任务并提前 return，导致后续的 finalizeIndexState 不可达。
+    if (wasForceBypass && isFullScanTask(type) && !result.interrupted && !taskQueue.isEmpty()) {
+        qInfo() << "[TaskManager::onTaskFinished] Clearing" << taskQueue.size()
+                 << "task(s) enqueued during force-bypass full-scan - full scan supersedes all incremental work";
+        taskQueue.clear();
+        updateBacklogState();
+    }
+
     // 处理索引损坏：若已启动重建任务则提前返回
-    if (handleCorruptedIndex(type, result, taskPath))
+    if (handleCorruptedIndex(type, result, taskPath, wasForceBypass))
         return;
 
     qDebug() << "[TaskManager::onTaskFinished] Task" << typeToString(type) << "for path" << taskPath
@@ -1007,7 +1023,7 @@ void TaskManager::onTaskFinished(IndexTask::Type type, HandlerResult result)
     maybeTrimHeap();
 }
 
-bool TaskManager::handleCorruptedIndex(IndexTask::Type type, const HandlerResult &result, const QString &taskPath)
+bool TaskManager::handleCorruptedIndex(IndexTask::Type type, const HandlerResult &result, const QString &taskPath, bool forceBypass)
 {
     if (result.success || type != IndexTask::Type::Update)
         return false;
@@ -1027,7 +1043,7 @@ bool TaskManager::handleCorruptedIndex(IndexTask::Type type, const HandlerResult
         qInfo() << "[TaskManager::onTaskFinished] Found queued task containing corrupted path, letting queue handle rebuild";
     } else {
         qInfo() << "[TaskManager::onTaskFinished] Starting rebuild task for corrupted index - path:" << taskPath;
-        if (startTask(IndexTask::Type::Create, taskPath))
+        if (startTask(IndexTask::Type::Create, QStringList { taskPath }, IndexTask::Grade::None, forceBypass))
             return true;   // 重建任务已启动
         qCritical() << "[TaskManager::onTaskFinished] Failed to start rebuild task for path:" << taskPath;
     }
