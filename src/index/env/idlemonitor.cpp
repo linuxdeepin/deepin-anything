@@ -28,6 +28,17 @@ void IdleMonitor::start()
     m_started = true;
 
     m_idleIdentifier = KIdleTime::instance()->addIdleTimeout(m_idleThresholdMs);
+
+    // When running under offscreen (or any platform without a KIdleTime
+    // poller), addIdleTimeout returns 0 and timeoutReached is never emitted.
+    // Without this fallback m_idle stays false, which blocks all Medium/Heavy
+    // index tasks forever (canRun returns false for non-Light grades when
+    // idle is false).  Treat the no-poller case as perpetually idle so that
+    // indexing proceeds normally when there is no display server.
+    if (m_idleIdentifier == 0) {
+        m_started = false;
+        setIdle(true);
+    }
 }
 
 void IdleMonitor::stop()
