@@ -135,3 +135,22 @@ TEST_F(IdleMonitorExtraTest, DestroyWhileStarted_NoCrash)
     monitor.reset();
     SUCCEED();
 }
+TEST_F(IdleMonitorExtraTest, StartWithNoPoller_SetsIdle)
+{
+    // When KIdleTime has no poller (e.g. QCoreApplication or offscreen
+    // platform), addIdleTimeout returns 0.  In that case start() should
+    // treat the system as perpetually idle so Medium/Heavy index tasks
+    // are not blocked forever.
+    QSignalSpy spy(monitor.get(), &IdleMonitor::idleChanged);
+
+    monitor->start();
+
+    // No poller available under QCoreApplication -> idle should be true
+    EXPECT_TRUE(monitor->idle());
+    EXPECT_EQ(spy.count(), 1);
+    EXPECT_TRUE(spy.at(0).at(0).toBool());
+
+    // m_started is false, so stop() is a no-op (avoids removeIdleTimeout(0))
+    monitor->stop();
+    EXPECT_TRUE(monitor->idle());
+}

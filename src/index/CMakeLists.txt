@@ -19,6 +19,7 @@ pkg_check_modules(Lucene REQUIRED IMPORTED_TARGET liblucene++ liblucene++-contri
 pkg_check_modules(GLIB REQUIRED IMPORTED_TARGET glib-2.0 gio-2.0)
 pkg_check_modules(MOUNT REQUIRED mount IMPORTED_TARGET)
 pkg_check_modules(SYSTEMD REQUIRED IMPORTED_TARGET libsystemd)
+pkg_check_modules(X11 REQUIRED IMPORTED_TARGET x11)
 
 set(INDEX_SOURCES
     core/indexruntime.cpp
@@ -140,6 +141,7 @@ target_link_libraries(deepin-anything-index PRIVATE
     PkgConfig::GLIB
     KF6::IdleTime
     PkgConfig::SYSTEMD
+    PkgConfig::X11
 )
 
 # The extractor communication library lives in the standard libdir; no RPATH needed.

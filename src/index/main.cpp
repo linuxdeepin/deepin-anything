@@ -20,6 +20,10 @@
 
 #include <QDBusConnection>
 #include <QDBusServiceWatcher>
+#include <QDir>
+#include <QFileInfo>
+
+#include <X11/Xlib.h>
 
 // Write end of a pipe used to turn SIGTERM/SIGINT into Qt events.
 static int g_signalWriteFd = -1;
@@ -41,6 +45,45 @@ static void signalHandler(int sig)
 // unit-tested outside this binary (a static function here was unreachable from
 // the test suite, which is how the format-string crash below went unnoticed).
 
+// Verify that an X display is actually reachable, not just that $DISPLAY is
+// non-empty.  A stale DISPLAY=:99 (no running X server) causes dxcb to
+// connect to a non-existent display and crash inside DTK's
+// DPlatformIntegration::buildNativeSettings.
+static bool x_reachable()
+{
+    const QByteArray display = qgetenv("DISPLAY");
+    if (display.isEmpty())
+        return false;
+
+    Display *dpy = XOpenDisplay(display.constData());
+    if (!dpy)
+        return false;
+    XCloseDisplay(dpy);
+    return true;
+}
+
+// Verify that a Wayland socket exists on disk.  WAYLAND_DISPLAY being non-empty
+// does not guarantee the compositor is still running (e.g. after a session
+// handover the variable may persist while the socket is gone).
+static bool wayland_reachable()
+{
+    const QByteArray wl = qgetenv("WAYLAND_DISPLAY");
+    if (wl.isEmpty())
+        return false;
+
+    QString path;
+    if (wl.startsWith('/')) {
+        path = QString::fromLocal8Bit(wl);
+    } else {
+        const QByteArray xdgRuntime = qgetenv("XDG_RUNTIME_DIR");
+        if (xdgRuntime.isEmpty())
+            return false;
+        path = QDir(QString::fromLocal8Bit(xdgRuntime))
+                   .filePath(QString::fromLocal8Bit(wl));
+    }
+    return QFileInfo(path).exists();
+}
+
 int main(int argc, char *argv[])
 {
     // Pin glibc allocator behavior before any thread exists. Incremental
@@ -61,11 +104,13 @@ int main(int argc, char *argv[])
 
     // IdleMonitor relies on KIdleTime, whose poller plugins are tied to a QPA
     // platform integration (a QCoreApplication finds none). Run with the real
-    // session platform when a display exists, offscreen otherwise (same
-    // pattern as deepin-anything-extractor).
-    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")
-        && qEnvironmentVariableIsEmpty("DISPLAY")
-        && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")) {
+    // session platform when a display is actually reachable, offscreen
+    // otherwise.  The check is unconditional: a stale DISPLAY or
+    // WAYLAND_DISPLAY variable (non-empty but pointing at a dead display) must
+    // not bypass the fallback — the previous guard only tested whether the
+    // variables were empty, so DISPLAY=:99 with no X server would still let
+    // QGuiApplication pick dxcb and crash.
+    if (!x_reachable() && !wayland_reachable()) {
         qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
     }
 
