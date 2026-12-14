@@ -16,6 +16,13 @@ int registerIndexServices();
 // unregisters the bus names. Returns 0, matching the old DSMUnRegister contract.
 int unregisterIndexServices();
 
+// True once unregisterIndexServices() has run to completion.  main()'s atexit
+// handler uses this to tell a graceful shutdown (cleanup already done, safe to
+// continue static destruction) from an abrupt exit (e.g. fatal XIO error when
+// the X server dies before our stop job), where no Qt object may be touched
+// anymore.  See main.cpp for the crash this distinction prevents.
+bool indexServicesUnregistered();
+
 }   // namespace anything_index
 
 #endif   // SERVICEENTRY_H

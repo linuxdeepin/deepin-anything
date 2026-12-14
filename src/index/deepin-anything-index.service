@@ -1,13 +1,24 @@
 [Unit]
 Description=Deepin Anything Index Service
-After=dbus.service
+# Bound to the graphical session: at logout the session target is stopped and
+# this unit receives SIGTERM while the X server is still alive, so the service
+# exits through its graceful shutdown path (exit 0).  Without PartOf the unit
+# outlives the session and the QGuiApplication/XCB backend dies with the X
+# server (non-zero exit).
+After=graphical-session.target
+PartOf=graphical-session.target
 
 [Service]
 Type=forking
 ExecStart=/usr/bin/deepin-security-loader --group deepin-daemon -- /usr/libexec/deepin/deepin-anything-index
 Slice=session.slice
-Restart=on-failure
-RestartSec=5s
+# No Restart: the unit is D-Bus-activated on demand and exits by itself when
+# idle (see startIdleExitManager).  Restart=on-failure used to respawn the
+# process right after logout, into an environment whose $DISPLAY still points
+# at the dead session X server; QGuiApplication then crashed inside DTK's
+# dxcb plugin (buildNativeSettings), producing a coredump per logout.  If the
+# process fails, the next D-Bus request re-activates it, same as after the
+# idle exit.
 MemoryAccounting=yes
 MemoryHigh=900M
 MemoryMax=2G
