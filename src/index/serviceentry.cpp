@@ -16,11 +16,19 @@
 #include <QHash>
 #include <QDebug>
 
+#include <atomic>
+
 namespace anything_index {
 
 static TextIndexDBus *textIndexDBus = nullptr;
 static OcrIndexDBus *ocrIndexDBus = nullptr;
 static FileNameIndexDBus *fileNameIndexDBus = nullptr;
+
+// Set (release semantics) once unregisterIndexServices() has run to completion.
+// Read by main()'s atexit handler to decide between continuing static
+// destruction (graceful path, cleanup already done) and _exit() (abrupt path:
+// fatal XIO error, no Qt object may be touched anymore).
+static std::atomic<bool> g_unregistered { false };
 
 int registerIndexServices()
 {
@@ -78,7 +86,14 @@ int unregisterIndexServices()
     bus.unregisterService(Defines::kFileNameIndexDBusService);
     bus.unregisterService(Defines::kOcrIndexDBusService);
     bus.unregisterService(Defines::kTextIndexDBusService);
+
+    g_unregistered.store(true, std::memory_order_release);
     return 0;
+}
+
+bool indexServicesUnregistered()
+{
+    return g_unregistered.load(std::memory_order_acquire);
 }
 
 }   // namespace anything_index

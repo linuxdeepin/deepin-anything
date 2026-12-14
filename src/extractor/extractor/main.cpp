@@ -63,13 +63,16 @@ void applyProcessName(const QString &processName)
 
 int main(int argc, char *argv[])
 {
-    // Fix: HTML extraction uses QTextDocument, which requires a GUI-capable Qt
-    // application even in this headless worker process.
-    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")
-        && qEnvironmentVariableIsEmpty("DISPLAY")
-        && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")) {
-        qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
-    }
+    // The extractor is a headless worker process: QGuiApplication is needed
+    // only for QTextDocument (HTML extraction), never for real display
+    // output.  Force offscreen unconditionally so a stale $DISPLAY (pointing
+    // at an X server that died at logout, but still exported into the
+    // environment systemd spawns us from) cannot make QGuiApplication pick
+    // the dxcb platform and crash inside DTK's buildNativeSettings.  The
+    // previous conditional guard only set offscreen when
+    // QT_QPA_PLATFORM/DISPLAY/WAYLAND_DISPLAY were all empty, which left a
+    // non-empty but unreachable DISPLAY unprotected (BUG-386767).
+    qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("offscreen"));
 
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName("deepin-anything-extractor");

@@ -121,20 +121,29 @@ int main(int argc, char *argv[])
         QCoreApplication::exit(0);
     });
 
-    // Safety net: ensure cleanup runs even when the process exits via C exit()
-    // rather than through the SIGTERM handler or aboutToQuit signal.  The key
-    // case is system shutdown: the X server is killed before systemd sends
-    // SIGTERM to user services, causing QGuiApplication's XCB backend to hit a
-    // fatal XIO error that calls exit(1).  Without this atexit handler the
-    // sentinel file is never removed, so every reboot falsely triggers an
-    // "abnormal exit" detection and an unnecessary full UPDATE.
+    // Safety net for abrupt exits that go through C exit() rather than the
+    // SIGTERM handler or aboutToQuit.  The key case: at system shutdown or
+    // when the X server dies first, QGuiApplication's XCB backend hits a
+    // fatal XIO error and calls exit(1) while worker threads are still
+    // running.  Once __run_exit_handlers starts, Qt static destruction runs
+    // concurrently with those threads and races on shared state (observed:
+    // SEGV in QString refcount teardown and in a socket-notifier lambda on
+    // the vfs reader thread) — the per-logout coredumps of BUG-386767.
     //
-    // atexit() does NOT run on SIGKILL, SIGSEGV, or _exit(), so genuine
-    // abnormal exits are still correctly detected by the sentinel file.
-    // unregisterIndexServices() is idempotent (nulls its pointers), so calling
-    // it again after a normal SIGTERM/aboutToQuit cleanup is a harmless no-op.
+    // The handler therefore never touches Qt objects: when cleanup has NOT
+    // completed (abrupt exit) it terminates via _exit(), skipping static
+    // destruction entirely.  The sentinel file deliberately survives; the
+    // next startup sees it and runs the existing abnormal-exit recovery
+    // (Dirty state → compensating full Update), which is exactly the same
+    // outcome as a crash or SIGKILL.  When cleanup HAS completed (graceful
+    // SIGTERM/idle path ran first) the handler returns and normal static
+    // destruction proceeds, so the sentinel removal done by cleanup() stands.
+    //
+    // atexit() does NOT run on SIGKILL, SIGSEGV, or a direct _exit(), so
+    // genuine abnormal exits are still correctly detected by the sentinel.
     if (std::atexit([]() {
-            anything_index::unregisterIndexServices();
+            if (!anything_index::indexServicesUnregistered())
+                _exit(1);
         }) != 0) {
         qWarning() << "deepin-anything-index: failed to register atexit handler";
     }

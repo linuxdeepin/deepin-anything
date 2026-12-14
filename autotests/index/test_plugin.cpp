@@ -112,10 +112,24 @@ TEST_F(PluginTest, DSMUnRegister_WithoutRegister)
     EXPECT_EQ(result, 0);
 }
 
+TEST_F(PluginTest, IndexServicesUnregistered_FlipsOnCleanup)
+{
+    // Process-global flag: gtest runs the DSMRegister_* tests first, which
+    // already completed a cleanup, so the flag is set here.  The contract
+    // main()'s atexit handler relies on (BUG-386767) is exactly this: after
+    // unregisterIndexServices() has run, indexServicesUnregistered() must
+    // report true so exit() is classified as graceful.
+    anything_index::unregisterIndexServices();
+    EXPECT_TRUE(anything_index::indexServicesUnregistered());
+}
+
 TEST_F(PluginTest, DSMUnRegister_CalledTwice)
 {
     anything_index::registerIndexServices();
     anything_index::unregisterIndexServices();
+    // After a completed cleanup the flag is set: a later exit() is known to
+    // be graceful and static destruction may proceed.
+    EXPECT_TRUE(anything_index::indexServicesUnregistered());
     // Second unregister should not crash
     int result = anything_index::unregisterIndexServices();
     EXPECT_EQ(result, 0);
