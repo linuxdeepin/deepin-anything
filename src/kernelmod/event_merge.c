@@ -201,7 +201,29 @@ static int merge_rename_to_file(struct list_head* p, struct vfs_event *cur)
     return MERGE_FAIL;
 }
 
-static merge_action_fn_t action_merge_fns[] = {merge_new_file, merge_new_file, merge_new_file, 0, merge_del_file, 0, 0, 0, merge_rename_from_file, merge_rename_to_file, 0, 0, 0, 0, 0};
+/*
+ * merge rules
+ *
+ * new(X) + close_write(X)                         => remove close_write(X)
+ *
+ * merge success, remove cur, else add to list
+ */
+static int merge_close_write_file(struct list_head* p, struct vfs_event *cur)
+{
+    struct vfs_event *e = list_entry(p, struct vfs_event, list);
+    if (e->action < ACT_NEW_FOLDER) {
+        if (cmp_event_path(e, cur))
+            return MERGE_FAIL;
+        /*
+         * the creation event already carries the latest content,
+         * the close_write event is redundant
+         */
+        return MERGE_OK;
+    }
+    return MERGE_FAIL;
+}
+
+static merge_action_fn_t action_merge_fns[] = {merge_new_file, merge_new_file, merge_new_file, 0, merge_del_file, 0, 0, 0, merge_rename_from_file, merge_rename_to_file, 0, 0, 0, 0, merge_close_write_file};
 
 /*
  * notify policy
