@@ -9,6 +9,7 @@
 #include "core/relay_event_listener.h"
 #include "core/config.h"
 #include "core/trust_client.h"
+#include "utils/locale_helper.h"
 #include "utils/running_flag.h"
 
 #include <QCoreApplication>
@@ -94,6 +95,12 @@ gboolean on_sigint_sigterm(gpointer user_data) {
 }
 
 int main(int argc, char* argv[]) {
+    // 在 QCoreApplication 及任何 Lucene++/Boost.Filesystem 调用之前校验环境 locale：
+    // Boost.Filesystem 1.67 的 path::codecvt() 首次调用时会构造 std::locale("")，
+    // 若环境中 LC_ALL / LANG / LC_* 指向未安装或无效的 locale，会抛出 std::runtime_error
+    // 并触发 std::terminate 导致服务循环崩溃。此处提前回退 LC_ALL 到可用的 UTF-8 locale。
+    const auto locale_result = ensure_valid_locale();
+
     QCoreApplication app(argc, argv);
 
     // 日志必须最先接入 syslog：daemon 由 deepin-security-loader 启动时
@@ -106,6 +113,11 @@ int main(int argc, char* argv[]) {
         "deepin-anything-daemon", LOG_PID, LOG_DAEMON);
     spdlog::set_default_logger(
         std::make_shared<spdlog::logger>("anything", syslog_sink));
+
+    if (locale_result.fell_back) {
+        spdlog::warn("Invalid system locale detected ({}), fell back LC_ALL to '{}'",
+                     locale_result.error_message, locale_result.fallback_locale);
+    }
 
     // 尽早写入 PID 文件，通知 systemd Type=forking 主进程 PID。
     // 放在 g_bus_get_sync / request_dbus_trust 等可能阻塞的操作之前：

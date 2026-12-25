@@ -1,5 +1,5 @@
-// Copyright (C) 2024 UOS Technology Co., Ltd.
-// SPDX-FileCopyrightText: 2024 UnionTech Software Technology Co., Ltd.
+// Copyright (C) 2024 - 2026 UOS Technology Co., Ltd.
+// SPDX-FileCopyrightText: 2024 - 2026 UnionTech Software Technology Co., Ltd.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -242,6 +242,9 @@ file_index_manager::file_index_manager(const std::string& persistent_index_dir,
         std::string error_msg = "Failed to initialize file_index_manager: " + StringUtils::toUTF8(e.getError());
         spdlog::critical(error_msg);
         exit(APP_QUIT_CODE);
+    } catch (const std::exception& e) {
+        spdlog::critical("Failed to initialize file_index_manager: {}", e.what());
+        exit(APP_QUIT_CODE);
     }
 }
 
@@ -259,6 +262,10 @@ file_index_manager::~file_index_manager() {
         if (nrt_reader_) nrt_reader_->close();
     } catch (const LuceneException& e) {
         spdlog::error("Failed to close file_index_manager: {}", StringUtils::toUTF8(e.getError()));
+    } catch (const std::exception& e) {
+        spdlog::error("Failed to close file_index_manager: {}", e.what());
+    } catch (...) {
+        spdlog::error("Failed to close file_index_manager: unknown exception");
     }
 }
 
@@ -322,6 +329,9 @@ bool check_index_corrupted(const std::string& index_directory) {
     } catch (const LuceneException& e) {
         spdlog::error("The index is corrupted: {}, {}", index_directory, StringUtils::toUTF8(e.getError()));
         return true;
+    } catch (const std::exception& e) {
+        spdlog::error("Failed to check index corruption {}: {}", index_directory, e.what());
+        return true;
     }
 }
 
@@ -333,6 +343,9 @@ bool file_index_manager::commit(index_status status) {
         spdlog::debug("All changes are commited with version: {}", StringUtils::toUTF8(INDEX_VERSION));
     } catch (const LuceneException& e) {
         spdlog::error("Failed to commit index: {}", StringUtils::toUTF8(e.getError()));
+        return false;
+    } catch (const std::exception& e) {
+        spdlog::error("Failed to commit index: {}", e.what());
         return false;
     }
 
@@ -448,6 +461,10 @@ std::vector<std::string> file_index_manager::traverse_directory(const std::strin
         return results;
     } catch (const LuceneException& e) {
         spdlog::error("Failed to traverse directory {}: {}", path, StringUtils::toUTF8(e.getError()));
+        success = false;
+        return {};
+    } catch (const std::exception& e) {
+        spdlog::error("Failed to traverse directory {}: {}", path, e.what());
         success = false;
         return {};
     }
