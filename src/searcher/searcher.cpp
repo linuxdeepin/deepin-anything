@@ -1,5 +1,5 @@
-// Copyright (C) 2025 UOS Technology Co., Ltd.
-// SPDX-FileCopyrightText: 2025 UnionTech Software Technology Co., Ltd.
+// Copyright (C) 2025 - 2026 UOS Technology Co., Ltd.
+// SPDX-FileCopyrightText: 2025 - 2026 UnionTech Software Technology Co., Ltd.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -37,6 +37,9 @@ bool Searcher::initialize(const std::string& index_path) {
         return true;
     } catch (const LuceneException& e) {
         std::cerr << "Failed to initialize searcher: " << StringUtils::toUTF8(e.getError()) << std::endl;
+        return false;
+    } catch (const std::exception& e) {
+        std::cerr << "Failed to initialize searcher: " << e.what() << std::endl;
         return false;
     }
 }
