@@ -1,9 +1,10 @@
-// Copyright (C) 2025 UOS Technology Co., Ltd.
-// SPDX-FileCopyrightText: 2025 UnionTech Software Technology Co., Ltd.
+// Copyright (C) 2025 - 2026 UOS Technology Co., Ltd.
+// SPDX-FileCopyrightText: 2025 - 2026 UnionTech Software Technology Co., Ltd.
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "searcher.h"
+#include "utils/locale_helper.h"
 #include <iostream>
 #include <string>
 #include <vector>
@@ -109,6 +110,17 @@ void search(const std::string &path,
 }
 
 int main(int argc, char* argv[]) {
+    const auto locale_result = anything::ensure_valid_locale();
+    if (locale_result.fell_back) {
+        if (locale_result.succeeded) {
+            std::cerr << "Warning: Invalid system locale detected (" << locale_result.error_message
+                      << "), fell back LC_ALL to '" << locale_result.fallback_locale << "'" << std::endl;
+        } else {
+            std::cerr << "Error: Invalid system locale detected (" << locale_result.error_message
+                      << "), and locale fallback failed" << std::endl;
+        }
+    }
+
     std::string default_index_path = std::string(g_get_user_runtime_dir()) + "/deepin-anything-server";
     const char* index_path = default_index_path.c_str();
     g_autofree char* search_path = nullptr;

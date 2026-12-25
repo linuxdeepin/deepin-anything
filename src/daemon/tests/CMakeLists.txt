@@ -28,3 +28,23 @@ target_link_libraries(test_trust_client PRIVATE
 )
 
 add_test(NAME trust-client COMMAND test_trust_client)
+
+add_executable(test_locale_helper
+    test_locale_helper.cpp
+)
+
+target_include_directories(test_locale_helper PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../include
+    ${GLIB_INCLUDE_DIRS}
+    ${LUCENE_INCLUDE_DIRS}
+)
+
+target_link_libraries(test_locale_helper PRIVATE
+    ${GLIB_LIBRARIES}
+    ${LUCENE_LIBRARIES}
+    ${Boost_LIBRARIES}
+    stdc++fs
+    pthread
+)
+
+add_test(NAME locale-helper COMMAND test_locale_helper)
