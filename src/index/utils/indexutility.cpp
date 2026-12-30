@@ -16,6 +16,7 @@
 #include <QSaveFile>
 #include <QProcess>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 inline constexpr char kDeepinAnythingDconfName[] { "org.deepin.anything" };
 inline constexpr char kDeepinAnythingDconfPathKey[] { "indexing_paths" };
@@ -63,16 +64,16 @@ bool checkFileSize(const QFileInfo &fileInfo, qint64 sizeMBFromConfig)
         const qint64 kMaxFileSizeInBytes = sizeMBFromConfig * 1024LL * 1024LL;
 
         if (fileInfo.size() > kMaxFileSizeInBytes) {
-            qDebug() << "File" << fileInfo.fileName() << "size" << fileInfo.size()
+            qCDebug(logIndex) << "File" << fileInfo.fileName() << "size" << fileInfo.size()
                       << "exceeds max allowed size" << kMaxFileSizeInBytes;
             return false;
         }
         return true;
     } catch (const std::exception &e) {
-        qWarning() << "Failed to check file size:" << fileInfo.filePath() << e.what();
+        qCWarning(logIndex) << "Failed to check file size:" << fileInfo.filePath() << e.what();
         return false;
     } catch (...) {
-        qWarning() << "Failed to check file size with unknown exception:" << fileInfo.filePath();
+        qCWarning(logIndex) << "Failed to check file size with unknown exception:" << fileInfo.filePath();
         return false;
     }
 }
@@ -89,10 +90,10 @@ bool isSupportedTextFile(const QString &path)
         const QString &suffix = fileInfo.suffix().toLower();
         return TextIndexConfig::instance().supportedTextFileExtensions().contains(suffix);
     } catch (const std::exception &e) {
-        qWarning() << "Failed to check if file is supported:" << path << e.what();
+        qCWarning(logIndex) << "Failed to check if file is supported:" << path << e.what();
         return false;
     } catch (...) {
-        qWarning() << "Failed to check if file is supported with unknown exception:" << path;
+        qCWarning(logIndex) << "Failed to check if file is supported with unknown exception:" << path;
         return false;
     }
 }
@@ -109,10 +110,10 @@ bool isSupportedOCRFile(const QString &path)
         const QString &suffix = fileInfo.suffix().toLower();
         return TextIndexConfig::instance().supportedOcrImageExtensions().contains(suffix);
     } catch (const std::exception &e) {
-        qWarning() << "Failed to check if file is supported:" << path << e.what();
+        qCWarning(logIndex) << "Failed to check if file is supported:" << path << e.what();
         return false;
     } catch (...) {
-        qWarning() << "Failed to check if file is supported with unknown exception:" << path;
+        qCWarning(logIndex) << "Failed to check if file is supported with unknown exception:" << path;
         return false;
     }
 }
@@ -159,11 +160,11 @@ void AnythingConfigWatcher::handleConfigChanged(const QString &key)
 {
     if (key == kDeepinAnythingDconfPathKey) {
         defaultAnythingIndexPathsRealtime();
-        qInfo() << "Anything indexing paths changed, index rebuild needed";
+        qCInfo(logIndex) << "Anything indexing paths changed, index rebuild needed";
         emit rebuildRequired(QStringLiteral("anythingIndexPathsChanged"));
     } else if (key == kDeepinAnythingDconfBlacklistPathKey) {
         defaultBlacklistPathsRealtime();
-        qInfo() << "Anything blacklist paths changed, index rebuild needed";
+        qCInfo(logIndex) << "Anything blacklist paths changed, index rebuild needed";
         emit rebuildRequired(QStringLiteral("anythingBlacklistPathsChanged"));
     }
 }
@@ -173,10 +174,10 @@ AnythingConfigWatcher::AnythingConfigWatcher(QObject *parent)
 {
     cfg = DConfig::create(kDeepinAnythingDconfName, kDeepinAnythingDconfName, "", this);
     if (!cfg)
-        qWarning() << " [AnythingConfigWatcher::AnythingConfigWatcher] create dconfig error, nullptr!!" << kDeepinAnythingDconfName;
+        qCWarning(logIndex) << " [AnythingConfigWatcher::AnythingConfigWatcher] create dconfig error, nullptr!!" << kDeepinAnythingDconfName;
 
     if (cfg && !cfg->isValid()) {
-        qWarning() << " [AnythingConfigWatcher::AnythingConfigWatcher] create dconfig error, config is not valid!!" << kDeepinAnythingDconfName;
+        qCWarning(logIndex) << " [AnythingConfigWatcher::AnythingConfigWatcher] create dconfig error, config is not valid!!" << kDeepinAnythingDconfName;
         cfg->deleteLater();
         cfg = nullptr;
     }
@@ -203,11 +204,11 @@ ConfigRebuildWatcher::ConfigRebuildWatcher(const QList<WatchEntry> &entries, QOb
         holder.config = DConfig::create(entry.appId, entry.configId, "", this);
 
         if (!holder.config) {
-            qWarning() << "ConfigRebuildWatcher: Failed to create DConfig for" << entry.appId << entry.configId;
+            qCWarning(logIndex) << "ConfigRebuildWatcher: Failed to create DConfig for" << entry.appId << entry.configId;
             continue;
         }
         if (!holder.config->isValid()) {
-            qWarning() << "ConfigRebuildWatcher: DConfig is not valid for" << entry.appId << entry.configId;
+            qCWarning(logIndex) << "ConfigRebuildWatcher: DConfig is not valid for" << entry.appId << entry.configId;
             holder.config->deleteLater();
             holder.config = nullptr;
             continue;
@@ -221,7 +222,7 @@ ConfigRebuildWatcher::ConfigRebuildWatcher(const QList<WatchEntry> &entries, QOb
                 [this, configId, watchedKey](const QString &key) {
                     if (key == watchedKey) {
                         const QString reason = QStringLiteral("%1:%2Changed").arg(configId, key);
-                        qInfo() << "ConfigRebuildWatcher:" << reason;
+                        qCInfo(logIndex) << "ConfigRebuildWatcher:" << reason;
                         emit rebuildRequired(reason);
                     }
                 });
@@ -266,7 +267,7 @@ QStringList runCli(const QStringList &args, int timeoutMs)
 {
     const QString executable = QStandardPaths::findExecutable("dfm-searcher");
     if (executable.isEmpty()) {
-        qWarning() << "SearchUtility: dfm-searcher not found in PATH";
+        qCWarning(logIndex) << "SearchUtility: dfm-searcher not found in PATH";
         return {};
     }
 
@@ -274,14 +275,14 @@ QStringList runCli(const QStringList &args, int timeoutMs)
     process.start(executable, args);
 
     if (!process.waitForFinished(timeoutMs)) {
-        qWarning() << "SearchUtility: dfm-searcher CLI timed out after" << timeoutMs << "ms";
+        qCWarning(logIndex) << "SearchUtility: dfm-searcher CLI timed out after" << timeoutMs << "ms";
         process.kill();
         process.waitForFinished(1000);
         return {};
     }
 
     if (process.exitCode() != 0) {
-        qWarning() << "SearchUtility: dfm-searcher CLI failed, exit code:" << process.exitCode();
+        qCWarning(logIndex) << "SearchUtility: dfm-searcher CLI failed, exit code:" << process.exitCode();
         return {};
     }
 
@@ -289,7 +290,7 @@ QStringList runCli(const QStringList &args, int timeoutMs)
     QJsonParseError parseError;
     const QJsonDocument doc = QJsonDocument::fromJson(output, &parseError);
     if (parseError.error != QJsonParseError::NoError) {
-        qWarning() << "SearchUtility: Failed to parse CLI JSON:" << parseError.errorString();
+        qCWarning(logIndex) << "SearchUtility: Failed to parse CLI JSON:" << parseError.errorString();
         return {};
     }
 
@@ -305,7 +306,7 @@ QStringList runCli(const QStringList &args, int timeoutMs)
         }
     }
 
-    qInfo() << "SearchUtility: CLI search returned" << paths.size() << "results";
+    qCInfo(logIndex) << "SearchUtility: CLI search returned" << paths.size() << "results";
     return paths;
 }
 

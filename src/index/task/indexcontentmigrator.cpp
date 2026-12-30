@@ -19,6 +19,7 @@
 #include <QFileInfo>
 #include <QDateTime>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_USE_NAMESPACE
 
@@ -36,7 +37,7 @@ bool IndexContentMigrator::prepare(const QString &indexDir, const IndexProfile &
 
     if (QDir(m_oldIndexDir).exists()) {
         // 上次 Create 崩溃残留的 .old，直接用作数据源（无需 rename）
-        qInfo() << "[IndexContentMigrator] Using existing .old residue as data source:" << m_oldIndexDir;
+        qCInfo(logIndex) << "[IndexContentMigrator] Using existing .old residue as data source:" << m_oldIndexDir;
     } else {
         // 正常 Create 流程：rename 旧索引 → .old
         const QDir dir(indexDir);
@@ -46,13 +47,13 @@ bool IndexContentMigrator::prepare(const QString &indexDir, const IndexProfile &
         }
 
         if (!QDir().rename(indexDir, m_oldIndexDir)) {
-            qWarning() << "[IndexContentMigrator] Failed to rename index directory:"
+            qCWarning(logIndex) << "[IndexContentMigrator] Failed to rename index directory:"
                         << indexDir << "→" << m_oldIndexDir;
             m_oldIndexDir.clear();
             return false;
         }
         didRename = true;
-        qInfo() << "[IndexContentMigrator] Renamed old index:" << indexDir << "→" << m_oldIndexDir;
+        qCInfo(logIndex) << "[IndexContentMigrator] Renamed old index:" << indexDir << "→" << m_oldIndexDir;
     }
 
     // 以只读模式打开旧索引
@@ -65,11 +66,11 @@ bool IndexContentMigrator::prepare(const QString &indexDir, const IndexProfile &
         m_contentField = profile.contentField();
         m_modifyTimeField = profile.modifyTimeField();
 
-        qInfo() << "[IndexContentMigrator] Migration prepared, reader opened with"
+        qCInfo(logIndex) << "[IndexContentMigrator] Migration prepared, reader opened with"
                  << m_reader->numDocs() << "documents";
         return true;
     } catch (const LuceneException &e) {
-        qWarning() << "[IndexContentMigrator] Failed to open old index reader:"
+        qCWarning(logIndex) << "[IndexContentMigrator] Failed to open old index reader:"
                     << QString::fromStdWString(e.getError());
         if (didRename) {
             QDir().rename(m_oldIndexDir, indexDir);
@@ -77,7 +78,7 @@ bool IndexContentMigrator::prepare(const QString &indexDir, const IndexProfile &
         m_oldIndexDir.clear();
         return false;
     } catch (const std::exception &e) {
-        qWarning() << "[IndexContentMigrator] Failed to open old index reader:" << e.what();
+        qCWarning(logIndex) << "[IndexContentMigrator] Failed to open old index reader:" << e.what();
         if (didRename) {
             QDir().rename(m_oldIndexDir, indexDir);
         }
@@ -144,7 +145,7 @@ void IndexContentMigrator::cleanup()
         QDir dir(m_oldIndexDir);
         if (dir.exists()) {
             dir.removeRecursively();
-            qInfo() << "[IndexContentMigrator] Cleaned up old index:" << m_oldIndexDir;
+            qCInfo(logIndex) << "[IndexContentMigrator] Cleaned up old index:" << m_oldIndexDir;
         }
         m_oldIndexDir.clear();
     }

@@ -9,6 +9,7 @@
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_BEGIN_NAMESPACE
 
@@ -59,7 +60,7 @@ PinyinProcessor::PinyinProcessor()
 {
     for (const QString &path : dictionaryLookupPaths()) {
         if (loadDictionary(path)) {
-            qInfo() << "PinyinProcessor: Dictionary loaded from:" << path;
+            qCInfo(logIndex) << "PinyinProcessor: Dictionary loaded from:" << path;
             break;
         }
     }
@@ -69,7 +70,7 @@ bool PinyinProcessor::loadDictionary(const QString &path)
 {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        qWarning() << "PinyinProcessor: Failed to open pinyin dictionary:" << path;
+        qCWarning(logIndex) << "PinyinProcessor: Failed to open pinyin dictionary:" << path;
         m_loaded = false;
         return false;
     }
@@ -123,7 +124,7 @@ bool PinyinProcessor::loadDictionary(const QString &path)
 
     file.close();
     m_loaded = !m_pinyinMap.isEmpty();
-    qInfo() << "PinyinProcessor: Loaded" << m_pinyinMap.size() << "pinyin entries from" << path;
+    qCInfo(logIndex) << "PinyinProcessor: Loaded" << m_pinyinMap.size() << "pinyin entries from" << path;
     return m_loaded;
 }
 

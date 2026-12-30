@@ -7,6 +7,7 @@
 // struct member named "signals", which the Qt macro of the same name breaks.
 
 #include "trustclient.h"
+#include "utils/loggerrules.h"
 
 #include <cerrno>
 #include <cstdlib>
@@ -36,7 +37,7 @@ bool parse_trust_fds(int argc, char *argv[], int &request_fd, int &response_fd)
             char *end = nullptr;
             const long value = std::strtol(argv[++i], &end, 10);
             if (end == argv[i] || *end != '\0' || value < 0) {
-                qWarning() << "Invalid --fd1 value:" << argv[i];
+                qCWarning(logIndex) << "Invalid --fd1 value:" << argv[i];
                 return false;
             }
             fd1 = static_cast<int>(value);
@@ -44,7 +45,7 @@ bool parse_trust_fds(int argc, char *argv[], int &request_fd, int &response_fd)
             char *end = nullptr;
             const long value = std::strtol(argv[++i], &end, 10);
             if (end == argv[i] || *end != '\0' || value < 0) {
-                qWarning() << "Invalid --fd2 value:" << argv[i];
+                qCWarning(logIndex) << "Invalid --fd2 value:" << argv[i];
                 return false;
             }
             fd2 = static_cast<int>(value);
@@ -52,7 +53,7 @@ bool parse_trust_fds(int argc, char *argv[], int &request_fd, int &response_fd)
     }
 
     if (fd1 < 0 || fd2 < 0) {
-        qWarning() << "Trust fds not provided (--fd1/--fd2), skip trust negotiation";
+        qCWarning(logIndex) << "Trust fds not provided (--fd1/--fd2), skip trust negotiation";
         return false;
     }
 
@@ -69,7 +70,7 @@ static bool write_all(int fd, const std::string &data)
         if (n < 0) {
             if (errno == EINTR)
                 continue;
-            qCritical() << "Failed to write trust request:" << std::strerror(errno);
+            qCCritical(logIndex) << "Failed to write trust request:" << std::strerror(errno);
             return false;
         }
         written += static_cast<size_t>(n);
@@ -94,7 +95,7 @@ static bool read_balanced_json(int fd, std::string &buffer)
         if (n < 0) {
             if (errno == EINTR)
                 continue;
-            qCritical() << "Failed to read trust response:" << std::strerror(errno);
+            qCCritical(logIndex) << "Failed to read trust response:" << std::strerror(errno);
             return false;
         }
         if (n == 0) // EOF
@@ -129,11 +130,11 @@ static bool read_balanced_json(int fd, std::string &buffer)
     }
 
     if (depth == 0 && buffer.empty()) {
-        qCritical() << "Trust response: connection closed without data";
+        qCCritical(logIndex) << "Trust response: connection closed without data";
         return false;
     }
 
-    qCritical() << "Trust response: incomplete JSON (depth" << depth
+    qCCritical(logIndex) << "Trust response: incomplete JSON (depth" << depth
                 << "after" << buffer.size() << "bytes)";
     return false;
 }
@@ -157,13 +158,13 @@ bool request_dbus_trust(const std::string &bus_name,
     // 连接系统总线并取本连接的唯一总线名称（loader 期望值，如 ":1.234"）
     GDBusConnection *connection = system_bus_connection();
     if (connection == nullptr) {
-        qCritical() << "Failed to connect to system bus";
+        qCCritical(logIndex) << "Failed to connect to system bus";
         return false;
     }
 
     const gchar *unique_name_c = g_dbus_connection_get_unique_name(connection);
     if (unique_name_c == nullptr || *unique_name_c == '\0') {
-        qCritical() << "Failed to get unique bus name";
+        qCCritical(logIndex) << "Failed to get unique bus name";
         return false;
     }
     const std::string unique_name(unique_name_c);
@@ -185,7 +186,7 @@ bool request_dbus_trust(const std::string &bus_name,
         QJsonDocument(request).toJson(QJsonDocument::Compact);
 
     const std::string request_json(payload.constData(), static_cast<size_t>(payload.size()));
-    qDebug() << "Trust request:" << QString::fromStdString(request_json);
+    qCDebug(logIndex) << "Trust request:" << QString::fromStdString(request_json);
 
     // 写请求（阻塞式一次性写出，处理 EINTR 与部分写）
     if (!write_all(request_fd, request_json)) {
@@ -206,19 +207,19 @@ bool request_dbus_trust(const std::string &bus_name,
         return false;
 
     const QString response_text = QString::fromStdString(response);
-    qDebug() << "Trust response:" << response_text;
+    qCDebug(logIndex) << "Trust response:" << response_text;
 
     // 解析回复 JSON：{"Result":true,"Message":"..."}
     const QJsonDocument doc = QJsonDocument::fromJson(
         QByteArray(response.data(), static_cast<int>(response.size())));
     if (doc.isNull() || !doc.isObject()) {
-        qCritical() << "Failed to parse trust response as JSON object:" << response_text;
+        qCCritical(logIndex) << "Failed to parse trust response as JSON object:" << response_text;
         return false;
     }
 
     const QJsonObject reply = doc.object();
     if (!reply.contains("Result") || !reply.value("Result").isBool()) {
-        qCritical() << "Trust response missing boolean 'Result' field:" << response_text;
+        qCCritical(logIndex) << "Trust response missing boolean 'Result' field:" << response_text;
         return false;
     }
 
@@ -226,12 +227,12 @@ bool request_dbus_trust(const std::string &bus_name,
     const QString message = reply.value("Message").toString();
 
     if (!result) {
-        qCritical() << "DBus trust request rejected by security loader:"
+        qCCritical(logIndex) << "DBus trust request rejected by security loader:"
                     << (message.isEmpty() ? QStringLiteral("no message") : message);
         return false;
     }
 
-    qInfo() << "DBus trust granted:" << message;
+    qCInfo(logIndex) << "DBus trust granted:" << message;
     return true;
 }
 

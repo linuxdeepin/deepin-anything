@@ -51,6 +51,11 @@ JournalEntry buildJournalEntry(QtMsgType type, const QMessageLogContext &context
     entry.line = prefixed("CODE_LINE=", QByteArray::number(context.line));
     // Bare function name only: libsystemd prepends "CODE_FUNC=" itself.
     entry.funcName = context.function ? QByteArray(context.function) : QByteArray();
+    // Same field name as DTK's JournalAppender so log tools/tests see the
+    // category uniformly across deepin services; plain qDebug()/qInfo() calls
+    // arrive here with the "default" category.
+    entry.category = prefixed("CODE_CATEGORY=", context.category ? QByteArray(context.category)
+                                                                 : QByteArrayLiteral("default"));
     entry.identifier = QByteArray(kIdentifierField);
     return entry;
 }
@@ -72,6 +77,8 @@ int sendJournalEntry(const JournalEntry &entry)
           static_cast<size_t>(entry.priority.size()) },
         { const_cast<char *>(entry.identifier.constData()),
           static_cast<size_t>(entry.identifier.size()) },
+        { const_cast<char *>(entry.category.constData()),
+          static_cast<size_t>(entry.category.size()) },
     };
 
     return sd_journal_sendv_with_location(entry.file.constData(), entry.line.constData(),

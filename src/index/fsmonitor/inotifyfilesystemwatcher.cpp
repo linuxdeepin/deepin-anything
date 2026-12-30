@@ -17,6 +17,7 @@
 #include <unistd.h>
 #include <cerrno>
 #include <cstring>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_BEGIN_NAMESPACE
 
@@ -350,7 +351,7 @@ InotifyFileSystemWatcher::InotifyFileSystemWatcher(QObject *parent)
     if (fd != -1) {
         d_ptr.reset(new InotifyFileSystemWatcherPrivate(fd, this));
     } else {
-        qCritical() << "inotify_init1 failed, and the InotifyFileSystemWatcher is invalid." << strerror(errno);
+        qCCritical(logIndex) << "inotify_init1 failed, and the InotifyFileSystemWatcher is invalid." << strerror(errno);
     }
 }
 
@@ -397,13 +398,13 @@ QStringList InotifyFileSystemWatcher::addPaths(const QStringList &paths)
     while (it.hasNext()) {
         const QString &path = it.next();
         if (path.isEmpty()) {
-            qWarning() << Q_FUNC_INFO << "the path is empty and it is not be watched";
+            qCWarning(logIndex) << Q_FUNC_INFO << "the path is empty and it is not be watched";
             it.remove();
         }
     }
 
     if (p.isEmpty()) {
-        qWarning() << Q_FUNC_INFO << "all path are filtered and they are not be watched, paths are " << paths;
+        qCWarning(logIndex) << Q_FUNC_INFO << "all path are filtered and they are not be watched, paths are " << paths;
         return paths;
     }
 
@@ -431,13 +432,13 @@ QStringList InotifyFileSystemWatcher::removePaths(const QStringList &paths)
     while (it.hasNext()) {
         const QString &path = it.next();
         if (path.isEmpty()) {
-            qWarning() << Q_FUNC_INFO << "the path is empty and it is not be removed from watched list";
+            qCWarning(logIndex) << Q_FUNC_INFO << "the path is empty and it is not be removed from watched list";
             it.remove();
         }
     }
 
     if (p.isEmpty()) {
-        qWarning() << Q_FUNC_INFO << "all path are filtered and they are not be watched, paths are " << paths;
+        qCWarning(logIndex) << Q_FUNC_INFO << "all path are filtered and they are not be watched, paths are " << paths;
         return paths;
     }
 

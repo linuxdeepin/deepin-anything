@@ -7,6 +7,7 @@
 #include <QDebug>
 #include <QStringList>
 #include <mutex>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_BEGIN_NAMESPACE
 
@@ -18,7 +19,7 @@ bool executeSystemctlCommand(const QStringList &arguments, QString *errorMsg)
     QString command = "systemctl";
 
     // 打印将要执行的命令，方便调试
-    qDebug() << "SystemdCpuUtils: Executing command:" << command << arguments.join(" ");
+    qCDebug(logIndex) << "SystemdCpuUtils: Executing command:" << command << arguments.join(" ");
 
     process.start(command, arguments);
 
@@ -47,10 +48,10 @@ bool executeSystemctlCommand(const QStringList &arguments, QString *errorMsg)
         return false;
     }
 
-    qDebug() << "SystemdCpuUtils: Command executed successfully";
+    qCDebug(logIndex) << "SystemdCpuUtils: Command executed successfully";
     const QString output = QString::fromUtf8(process.readAllStandardOutput());
     if (!output.isEmpty()) {
-        qDebug() << "SystemdCpuUtils: Command output:" << output;
+        qCDebug(logIndex) << "SystemdCpuUtils: Command output:" << output;
     }
     return true;
 }
@@ -118,7 +119,7 @@ void acquireCpuQuota(const QString &serviceName, int percentage)
     if (g_limitedTaskCount == 0) {
         QString msg;
         if (!setCpuQuota(serviceName, percentage, &msg)) {
-            qWarning() << "SystemdCpuUtils: acquireCpuQuota failed to set CPU quota:" << msg;
+            qCWarning(logIndex) << "SystemdCpuUtils: acquireCpuQuota failed to set CPU quota:" << msg;
         }
     }
     ++g_limitedTaskCount;
@@ -128,14 +129,14 @@ void releaseCpuQuota(const QString &serviceName)
 {
     std::lock_guard<std::mutex> lock(g_cpuQuotaMutex);
     if (g_limitedTaskCount <= 0) {
-        qWarning() << "SystemdCpuUtils: releaseCpuQuota called with no active limited tasks";
+        qCWarning(logIndex) << "SystemdCpuUtils: releaseCpuQuota called with no active limited tasks";
         return;
     }
     --g_limitedTaskCount;
     if (g_limitedTaskCount == 0) {
         QString msg;
         if (!resetCpuQuota(serviceName, &msg)) {
-            qWarning() << "SystemdCpuUtils: releaseCpuQuota failed to reset CPU quota:" << msg;
+            qCWarning(logIndex) << "SystemdCpuUtils: releaseCpuQuota failed to reset CPU quota:" << msg;
         }
     }
 }
@@ -146,7 +147,7 @@ void manualTaskCpuQuota(const QString &serviceName)
     if (g_limitedTaskCount == 0) {
         QString msg;
         if (!resetCpuQuota(serviceName, &msg)) {
-            qWarning() << "SystemdCpuUtils: manualTaskCpuQuota failed to reset CPU quota:" << msg;
+            qCWarning(logIndex) << "SystemdCpuUtils: manualTaskCpuQuota failed to reset CPU quota:" << msg;
         }
     }
 }

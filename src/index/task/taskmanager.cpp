@@ -22,6 +22,7 @@
 
 #include <malloc.h>
 #include <unistd.h>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_USE_NAMESPACE
 
@@ -36,7 +37,7 @@ void registerMetaTypes()
         qRegisterMetaType<ANYTHING_INDEX_NAMESPACE::IndexTask::Type>("ANYTHING_INDEX_NAMESPACE::IndexTask::Type");
         qRegisterMetaType<HandlerResult>();
         registered = true;
-        qDebug() << "[TaskManager] Meta types registered successfully";
+        qCDebug(logIndex) << "[TaskManager] Meta types registered successfully";
     }
 }
 
@@ -105,7 +106,7 @@ TaskManager::TaskManager(const IndexContext *context, BacklogTracker *backlogTra
       m_context(context),
       m_backlogTracker(backlogTracker)
 {
-    qInfo() << "[TaskManager] Initializing TaskManager instance";
+    qCInfo(logIndex) << "[TaskManager] Initializing TaskManager instance";
     registerMetaTypes();
 
     // 索引任务属于可让位的后台负载：worker 线程标记为 SCHED_IDLE，
@@ -115,7 +116,7 @@ TaskManager::TaskManager(const IndexContext *context, BacklogTracker *backlogTra
     connect(&workerThread, &QThread::started, &workerThread, []() {
         QString err;
         if (!ThreadScheduling::setSelfSchedulerIdle(&err))
-            qDebug() << "[TaskManager] Failed to mark worker thread SCHED_IDLE:" << err;
+            qCDebug(logIndex) << "[TaskManager] Failed to mark worker thread SCHED_IDLE:" << err;
     }, Qt::DirectConnection);
 
     connect(&EnvDetector::instance(), &EnvDetector::envStateChanged,
@@ -138,24 +139,24 @@ TaskManager::TaskManager(const IndexContext *context, BacklogTracker *backlogTra
     if (m_context && m_context->stateStore()
         && m_context->stateStore()->getIndexState() == IndexUtility::IndexState::Clean
         && m_context->stateStore()->isUpdateInProgress()) {
-        qWarning() << "[TaskManager] Stale updateInProgress flag detected on clean state at startup, resetting";
+        qCWarning(logIndex) << "[TaskManager] Stale updateInProgress flag detected on clean state at startup, resetting";
         m_context->stateStore()->setUpdateInProgress(false);
     }
 
-    qInfo() << "[TaskManager] TaskManager initialization completed";
+    qCInfo(logIndex) << "[TaskManager] TaskManager initialization completed";
 }
 
 TaskManager::~TaskManager()
 {
-    qInfo() << "[TaskManager] Destroying TaskManager instance";
+    qCInfo(logIndex) << "[TaskManager] Destroying TaskManager instance";
     if (currentTask) {
-        qInfo() << "[TaskManager] Stopping current task before destruction";
+        qCInfo(logIndex) << "[TaskManager] Stopping current task before destruction";
         stopCurrentTask();
         currentTask->disconnect();
     }
 
     if (workerThread.isRunning()) {
-        qInfo() << "[TaskManager] Stopping worker thread";
+        qCInfo(logIndex) << "[TaskManager] Stopping worker thread";
         workerThread.quit();
         // worker 为事件循环模型(QThread::exec)，quit() 属协作式退出：当前正在处理的槽
         // (IndexWriter::commit/optimize 或文件内容提取)执行完后事件循环才会返回。Lucene++ 的长
@@ -166,18 +167,18 @@ TaskManager::~TaskManager()
         // rethrown"，导致整个进程被 SIGABRT 中止(参见历史 dde-file-manager coredump)。
         // 此处给足等待时间，超时则交由进程退出兜底(进程 _exit 时线程由内核直接终止，不走 unwind)。
         if (!workerThread.wait(5000)) {
-            qWarning() << "[TaskManager] Worker thread still running after 5s, "
+            qCWarning(logIndex) << "[TaskManager] Worker thread still running after 5s, "
                            "will be cleaned up on process exit (terminate() removed to avoid SIGABRT)";
             _exit(1);
         }
     }
-    qInfo() << "[TaskManager] TaskManager destroyed successfully";
+    qCInfo(logIndex) << "[TaskManager] TaskManager destroyed successfully";
 }
 
 // 单路径版本，调用多路径版本保持兼容性
 bool TaskManager::startTask(IndexTask::Type type, const QString &path)
 {
-    qDebug() << "[TaskManager::startTask] Single path task request - type:" << static_cast<int>(type)
+    qCDebug(logIndex) << "[TaskManager::startTask] Single path task request - type:" << static_cast<int>(type)
               << "path:" << path;
     return startTask(type, QStringList { path });
 }
@@ -189,7 +190,7 @@ bool TaskManager::startTask(IndexTask::Type type, const QStringList &pathList,
     Q_ASSERT_X(type == IndexTask::Type::Create || type == IndexTask::Type::Update,
                "Type error", "Only create and update supported");
 
-    qInfo() << "[TaskManager::startTask] Multi-path task request - type:" << static_cast<int>(type)
+    qCInfo(logIndex) << "[TaskManager::startTask] Multi-path task request - type:" << static_cast<int>(type)
              << "paths:" << pathList.size()
              << "grade:" << static_cast<int>(grade) << "forceBypass:" << forceBypass
              << "skipStaleCleanup:" << skipStaleCleanup;
@@ -201,7 +202,7 @@ bool TaskManager::startTask(IndexTask::Type type, const QStringList &pathList,
 
     // 检查路径列表是否为空
     if (pathList.isEmpty()) {
-        qWarning() << "[TaskManager::startTask] Cannot start task - path list is empty";
+        qCWarning(logIndex) << "[TaskManager::startTask] Cannot start task - path list is empty";
         return false;
     }
 
@@ -210,14 +211,14 @@ bool TaskManager::startTask(IndexTask::Type type, const QStringList &pathList,
     QStringList invalidPaths;
     for (const auto &path : pathList) {
         if (!IndexUtility::isDefaultIndexedDirectory(path)) {
-            qWarning() << "[TaskManager::startTask] Invalid path detected:" << path;
+            qCWarning(logIndex) << "[TaskManager::startTask] Invalid path detected:" << path;
             invalidPaths.append(path);
             allPathsValid = false;
         }
     }
 
     if (!allPathsValid) {
-        qWarning() << "[TaskManager::startTask] Cannot start task - invalid paths found:" << invalidPaths;
+        qCWarning(logIndex) << "[TaskManager::startTask] Cannot start task - invalid paths found:" << invalidPaths;
         return false;
     }
 
@@ -233,7 +234,7 @@ bool TaskManager::startTask(IndexTask::Type type, const QStringList &pathList,
     // handler 执行前重启，IndexDatabaseExists() 会因版本匹配返回 true，导致
     // 进入 CreateResumeHandler 但无 .old 目录可迁移，索引不会真正重建。
     if (type == IndexTask::Type::Create) {
-        qInfo() << "[TaskManager::startTask] Create task detected, clearing existing index status";
+        qCInfo(logIndex) << "[TaskManager::startTask] Create task detected, clearing existing index status";
         if (m_context && m_context->stateStore()) {
             m_context->stateStore()->removeIndexStatusFile();
             m_context->stateStore()->setCreateFileListCache({});
@@ -252,7 +253,7 @@ bool TaskManager::startTask(IndexTask::Type type, const QStringList &pathList,
     if (type == IndexTask::Type::Update) {
         if (m_context && m_context->stateStore()
             && !m_context->stateStore()->isUpdateInProgress()) {
-            qInfo() << "[TaskManager::startTask] Update task detected, marking updateInProgress";
+            qCInfo(logIndex) << "[TaskManager::startTask] Update task detected, marking updateInProgress";
             m_context->stateStore()->setUpdateInProgress(true);
         }
     }
@@ -272,7 +273,7 @@ bool TaskManager::startTask(IndexTask::Type type, const QStringList &pathList,
 
     // 如果当前有任务在运行，停止它并将新任务保存为待执行任务
     if (hasRunningTask()) {
-        qInfo() << "[TaskManager::startTask] Current task running, queuing new task - paths:" << pathList.size()
+        qCInfo(logIndex) << "[TaskManager::startTask] Current task running, queuing new task - paths:" << pathList.size()
                  << "primary:" << primaryPath;
 
         // 停止当前任务
@@ -280,7 +281,7 @@ bool TaskManager::startTask(IndexTask::Type type, const QStringList &pathList,
 
         // startTask 的优先级高于 startFileListTask，因此直接重置任务队列
         if (!taskQueue.isEmpty()) {
-            qInfo() << "[TaskManager::startTask] Clearing existing task queue with" << taskQueue.size() << "pending tasks";
+            qCInfo(logIndex) << "[TaskManager::startTask] Clearing existing task queue with" << taskQueue.size() << "pending tasks";
             taskQueue.clear();
         }
 
@@ -295,13 +296,13 @@ bool TaskManager::startTask(IndexTask::Type type, const QStringList &pathList,
         taskQueue.enqueue(item);
         updateBacklogState();
 
-        qInfo() << "[TaskManager::startTask] Task queued successfully, will execute after current task stops";
+        qCInfo(logIndex) << "[TaskManager::startTask] Task queued successfully, will execute after current task stops";
         // 返回true表示任务已经被接受，将在当前任务停止后执行
         return true;
     }
 
     // 正常启动任务流程
-    qInfo() << "[TaskManager::startTask] Starting new task immediately - paths:" << pathList.size()
+    qCInfo(logIndex) << "[TaskManager::startTask] Starting new task immediately - paths:" << pathList.size()
              << "primary:" << primaryPath << "type:" << static_cast<int>(type);
 
     // 清除队列中与新任务同类型同路径的冗余任务，避免暂停→手动更新→完成后重复执行
@@ -313,7 +314,7 @@ bool TaskManager::startTask(IndexTask::Type type, const QStringList &pathList,
     // 和 MoveFileList 任务的 path 格式（MoveList-yyyymmdd-hhmmss），这些路径无法通过
     // 路径匹配来识别，因此直接清空整个队列。
     if (forceBypass && isFullScanTask(type) && !taskQueue.isEmpty()) {
-        qInfo() << "[TaskManager::startTask] Clearing" << taskQueue.size()
+        qCInfo(logIndex) << "[TaskManager::startTask] Clearing" << taskQueue.size()
                  << "blocked task(s) from queue - force-bypass full-scan supersedes all pending work";
         taskQueue.clear();
     }
@@ -321,7 +322,7 @@ bool TaskManager::startTask(IndexTask::Type type, const QStringList &pathList,
     // 获取对应的任务处理器
     TaskHandler handler = getTaskHandler(type, skipStaleCleanup);
     if (!handler) {
-        qCritical() << "[TaskManager::startTask] Unknown task type:" << static_cast<int>(type);
+        qCCritical(logIndex) << "[TaskManager::startTask] Unknown task type:" << static_cast<int>(type);
         return false;
     }
 
@@ -329,38 +330,38 @@ bool TaskManager::startTask(IndexTask::Type type, const QStringList &pathList,
     // 创建新的任务对象，使用路径列表作为输入
     // 注意：为了最小修改现有代码，我们仍然将主路径作为任务路径，但在handler中会使用整个路径列表
     IndexTask *task = new IndexTask(type, primaryPath, [handler, pathList](const QString &, TaskState &state) -> HandlerResult {
-        qDebug() << "[TaskManager::startTask] Executing task handler for" << pathList.size() << "paths";
+        qCDebug(logIndex) << "[TaskManager::startTask] Executing task handler for" << pathList.size() << "paths";
         HandlerResult finalResult { true, false, false, false };
 
         for (const auto &path : pathList) {
             if (!state.isRunning()) {
-                qInfo() << "[TaskManager::startTask] Task execution interrupted during path processing";
+                qCInfo(logIndex) << "[TaskManager::startTask] Task execution interrupted during path processing";
                 finalResult.interrupted = true;
                 break;
             }
 
-            qDebug() << "[TaskManager::startTask] Processing path:" << path;
+            qCDebug(logIndex) << "[TaskManager::startTask] Processing path:" << path;
             HandlerResult pathResult = handler(path, state);
 
             if (!pathResult.success) {
-                qWarning() << "[TaskManager::startTask] Path processing failed:" << path;
+                qCWarning(logIndex) << "[TaskManager::startTask] Path processing failed:" << path;
                 finalResult.success = false;
             }
 
             if (pathResult.fatal) {
-                qCritical() << "[TaskManager::startTask] Fatal error occurred during path processing:" << path;
+                qCCritical(logIndex) << "[TaskManager::startTask] Fatal error occurred during path processing:" << path;
                 finalResult.fatal = true;
                 break;
             }
 
             if (pathResult.interrupted) {
-                qInfo() << "[TaskManager::startTask] Path processing interrupted:" << path;
+                qCInfo(logIndex) << "[TaskManager::startTask] Path processing interrupted:" << path;
                 finalResult.interrupted = true;
                 break;
             }
 
             if (pathResult.useAnything) {
-                qInfo() << "[TaskManager::startTask] Using ANYTHING for file discovery, skipping remaining paths";
+                qCInfo(logIndex) << "[TaskManager::startTask] Using ANYTHING for file discovery, skipping remaining paths";
                 break;
             }
 
@@ -369,23 +370,23 @@ bool TaskManager::startTask(IndexTask::Type type, const QStringList &pathList,
             }
         }
 
-        qInfo() << "[TaskManager::startTask] Task handler execution completed - success:" << finalResult.success
+        qCInfo(logIndex) << "[TaskManager::startTask] Task handler execution completed - success:" << finalResult.success
                  << "interrupted:" << finalResult.interrupted << "fatal:" << finalResult.fatal;
         return finalResult;
     });
 
     launchTask(task, grade, forceBypass);
-    qInfo() << "[TaskManager::startTask] Task started successfully in worker thread";
+    qCInfo(logIndex) << "[TaskManager::startTask] Task started successfully in worker thread";
     return true;
 }
 
 bool TaskManager::startFileListTask(IndexTask::Type type, const QStringList &fileList)
 {
-    qInfo() << "[TaskManager::startFileListTask] File list task request - type:" << static_cast<int>(type)
+    qCInfo(logIndex) << "[TaskManager::startFileListTask] File list task request - type:" << static_cast<int>(type)
              << "files:" << fileList.size();
 
     if (fileList.isEmpty()) {
-        qWarning() << "[TaskManager::startFileListTask] Cannot start task - file list is empty";
+        qCWarning(logIndex) << "[TaskManager::startFileListTask] Cannot start task - file list is empty";
         return false;
     }
 
@@ -398,7 +399,7 @@ bool TaskManager::startFileListTask(IndexTask::Type type, const QStringList &fil
     // 注意有任务运行时不能跳过：全量扫描窗口内新建/修改的文件不在扫描结果里，
     // 事件必须正常入队，在全量任务完成后按序补偿执行。
     if (!currentTask && !isIndexDatabaseReady()) {
-        qInfo() << "[TaskManager::startFileListTask] Index database not ready, skipping incremental task"
+        qCInfo(logIndex) << "[TaskManager::startFileListTask] Index database not ready, skipping incremental task"
                  << "- type:" << static_cast<int>(type) << "files:" << fileList.size()
                  << "(changes will be covered by the pending full create)";
         return true;
@@ -429,7 +430,7 @@ bool TaskManager::startFileListTask(IndexTask::Type type, const QStringList &fil
 
     // 如果当前有任务在运行，将新任务加入队列
     if (hasRunningTask() || currentTask) {
-        qInfo() << "[TaskManager::startFileListTask] Current task running, queuing file list task with"
+        qCInfo(logIndex) << "[TaskManager::startFileListTask] Current task running, queuing file list task with"
                  << fileList.size() << "files";
 
         TaskQueueItem item;
@@ -441,12 +442,12 @@ bool TaskManager::startFileListTask(IndexTask::Type type, const QStringList &fil
         taskQueue.enqueue(item);
         updateBacklogState();
 
-        qDebug() << "[TaskManager::startFileListTask] File list task queued successfully with grade:" << static_cast<int>(item.grade);
+        qCDebug(logIndex) << "[TaskManager::startFileListTask] File list task queued successfully with grade:" << static_cast<int>(item.grade);
         return true;
     }
 
     // 正常启动任务流程
-    qInfo() << "[TaskManager::startFileListTask] Starting file list task immediately - files:" << fileList.size()
+    qCInfo(logIndex) << "[TaskManager::startFileListTask] Starting file list task immediately - files:" << fileList.size()
              << "type:" << static_cast<int>(type);
 
     // 获取对应的任务处理器
@@ -462,29 +463,29 @@ bool TaskManager::startFileListTask(IndexTask::Type type, const QStringList &fil
         handler = TaskHandlers::RemoveFileListHandler(*m_context, fileList);
         break;
     default:
-        qCritical() << "[TaskManager::startFileListTask] Unknown file list task type:" << static_cast<int>(type);
+        qCCritical(logIndex) << "[TaskManager::startFileListTask] Unknown file list task type:" << static_cast<int>(type);
         return false;
     }
 
     QString pathId = QString("FileList-%1").arg(QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss"));
     launchTask(new IndexTask(type, pathId, handler), grade, bypassEnv, fileList.size());
-    qDebug() << "[TaskManager::startFileListTask] File list task started successfully in worker thread";
+    qCDebug(logIndex) << "[TaskManager::startFileListTask] File list task started successfully in worker thread";
     return true;
 }
 
 bool TaskManager::startFileMoveTask(const QHash<QString, QString> &movedFiles)
 {
-    qInfo() << "[TaskManager::startFileMoveTask] File move task request - moves:" << movedFiles.size();
+    qCInfo(logIndex) << "[TaskManager::startFileMoveTask] File move task request - moves:" << movedFiles.size();
 
     if (movedFiles.isEmpty()) {
-        qWarning() << "[TaskManager::startFileMoveTask] Cannot start task - moved files list is empty";
+        qCWarning(logIndex) << "[TaskManager::startFileMoveTask] Cannot start task - moved files list is empty";
         return false;
     }
 
     // 与 startFileListTask 同理：仅当没有任务在运行且索引库未建立时跳过增量
     // move 事件（由待执行的全量 Create 覆盖）；有任务运行时事件照常入队补偿。
     if (!currentTask && !isIndexDatabaseReady()) {
-        qInfo() << "[TaskManager::startFileMoveTask] Index database not ready, skipping incremental task"
+        qCInfo(logIndex) << "[TaskManager::startFileMoveTask] Index database not ready, skipping incremental task"
                  << "- moves:" << movedFiles.size()
                  << "(changes will be covered by the pending full create)";
         return true;
@@ -498,7 +499,7 @@ bool TaskManager::startFileMoveTask(const QHash<QString, QString> &movedFiles)
     // 必须在入队检查之前完成：任务被环境阻塞入队后服务重启，标志仍需落盘。
     if (m_context && m_context->stateStore()
         && !m_context->stateStore()->isUpdateInProgress()) {
-        qInfo() << "[TaskManager::startFileMoveTask] Marking updateInProgress for directory move";
+        qCInfo(logIndex) << "[TaskManager::startFileMoveTask] Marking updateInProgress for directory move";
         m_context->stateStore()->setUpdateInProgress(true);
     }
 
@@ -521,7 +522,7 @@ bool TaskManager::startFileMoveTask(const QHash<QString, QString> &movedFiles)
 
     // 如果当前有任务在运行，将新任务加入队列
     if (hasRunningTask() || currentTask) {
-        qInfo() << "[TaskManager::startFileMoveTask] Current task running, queuing file move task with"
+        qCInfo(logIndex) << "[TaskManager::startFileMoveTask] Current task running, queuing file move task with"
                  << movedFiles.size() << "moves";
 
         TaskQueueItem item;
@@ -534,23 +535,23 @@ bool TaskManager::startFileMoveTask(const QHash<QString, QString> &movedFiles)
         updateBacklogState();
         enqueueCompensationTask(compensationPaths);
 
-        qDebug() << "[TaskManager::startFileMoveTask] File move task queued successfully";
+        qCDebug(logIndex) << "[TaskManager::startFileMoveTask] File move task queued successfully";
         return true;
     }
 
     // 正常启动任务流程
-    qInfo() << "[TaskManager::startFileMoveTask] Starting file move task immediately - moves:" << movedFiles.size();
+    qCInfo(logIndex) << "[TaskManager::startFileMoveTask] Starting file move task immediately - moves:" << movedFiles.size();
 
     TaskHandler handler = TaskHandlers::MoveFileListHandler(*m_context, movedFiles);
     if (!handler) {
-        qCritical() << "[TaskManager::startFileMoveTask] Failed to create move file list handler";
+        qCCritical(logIndex) << "[TaskManager::startFileMoveTask] Failed to create move file list handler";
         return false;
     }
 
     QString pathId = QString("MoveList-%1").arg(QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss"));
     launchTask(new IndexTask(IndexTask::Type::MoveFileList, pathId, handler), IndexTask::Grade::Light, true,
                movedFiles.size());
-    qDebug() << "[TaskManager::startFileMoveTask] File move task started successfully in worker thread";
+    qCDebug(logIndex) << "[TaskManager::startFileMoveTask] File move task started successfully in worker thread";
 
     enqueueCompensationTask(compensationPaths);
     return true;
@@ -569,7 +570,7 @@ TaskHandler TaskManager::getTaskHandler(IndexTask::Type type, bool skipStaleClea
             return TaskHandlers::CreateResumeHandler(*m_context);
         return TaskHandlers::UpdateIndexHandler(*m_context, skipStaleCleanup);
     default:
-        qWarning() << "[TaskManager::getTaskHandler] Unknown task type:" << static_cast<int>(type);
+        qCWarning(logIndex) << "[TaskManager::getTaskHandler] Unknown task type:" << static_cast<int>(type);
         return nullptr;
     }
 }
@@ -590,7 +591,7 @@ QString TaskManager::typeToString(IndexTask::Type type)
     case IndexTask::Type::MoveFileList:
         return "move-file-list";
     default:
-        qWarning() << "[TaskManager::typeToString] Unknown task type:" << static_cast<int>(type);
+        qCWarning(logIndex) << "[TaskManager::typeToString] Unknown task type:" << static_cast<int>(type);
         return "unknown";
     }
 }
@@ -598,7 +599,7 @@ QString TaskManager::typeToString(IndexTask::Type type)
 void TaskManager::onTaskProgress(IndexTask::Type type, qint64 count, qint64 total)
 {
     if (!currentTask) {
-        qWarning() << "[TaskManager::onTaskProgress] Received progress update but no current task exists";
+        qCWarning(logIndex) << "[TaskManager::onTaskProgress] Received progress update but no current task exists";
         return;
     }
 
@@ -615,13 +616,13 @@ void TaskManager::onTaskProgress(IndexTask::Type type, qint64 count, qint64 tota
 void TaskManager::onTaskPaused(IndexTask::Type type, HandlerResult result)
 {
     if (!currentTask) {
-        qWarning() << "[TaskManager::onTaskPaused] Received paused signal but no current task exists";
+        qCWarning(logIndex) << "[TaskManager::onTaskPaused] Received paused signal but no current task exists";
         return;
     }
 
     const QString taskPath = currentTask->taskPath();
     const IndexTask::Grade grade = currentTask->grade();
-    qInfo() << "[TaskManager::onTaskPaused] Task paused - type:" << static_cast<int>(type)
+    qCInfo(logIndex) << "[TaskManager::onTaskPaused] Task paused - type:" << static_cast<int>(type)
              << "path:" << taskPath << "grade:" << static_cast<int>(grade);
 
     // Save remaining work to queue
@@ -656,7 +657,7 @@ void TaskManager::onTaskPaused(IndexTask::Type type, HandlerResult result)
 
 void TaskManager::onEnvStateChanged(const EnvState &env)
 {
-    qInfo() << "[TaskManager::onEnvStateChanged] Environment changed -"
+    qCInfo(logIndex) << "[TaskManager::onEnvStateChanged] Environment changed -"
              << "battery:" << env.onBattery << "powerSave:" << env.powerSaveMode << "idle:" << env.idle;
 
     // 1. Check if current running task needs to be paused.
@@ -668,7 +669,7 @@ void TaskManager::onEnvStateChanged(const EnvState &env)
         const bool exempt = (type == IndexTask::Type::RemoveFileList
                              || type == IndexTask::Type::MoveFileList);
         if (!exempt && !canRun(currentTask->grade(), currentTask->forceBypass(), env)) {
-            qInfo() << "[TaskManager::onEnvStateChanged] Current task can no longer run, pausing";
+            qCInfo(logIndex) << "[TaskManager::onEnvStateChanged] Current task can no longer run, pausing";
             pauseCurrentTask();
             return;   // schedule() will be called from onTaskPaused, which emits
         }
@@ -725,7 +726,7 @@ bool TaskManager::isIndexDatabaseReady() const
 void TaskManager::pauseCurrentTask()
 {
     if (currentTask) {
-        qInfo() << "[TaskManager::pauseCurrentTask] Requesting pause for current task - type:"
+        qCInfo(logIndex) << "[TaskManager::pauseCurrentTask] Requesting pause for current task - type:"
                  << static_cast<int>(currentTask->taskType()) << "path:" << currentTask->taskPath();
         currentTask->requestPause();
     }
@@ -761,7 +762,7 @@ bool TaskManager::tryEnqueueIfBlocked(IndexTask::Grade grade, bool forceBypass, 
     if (canRun(grade, forceBypass, env))
         return false;
 
-    qInfo() << "[TaskManager] Environment not suitable for grade" << static_cast<int>(grade)
+    qCInfo(logIndex) << "[TaskManager] Environment not suitable for grade" << static_cast<int>(grade)
              << ", queuing task - battery:" << env.onBattery
              << "powerSave:" << env.powerSaveMode << "idle:" << env.idle;
     taskQueue.enqueue(item);
@@ -785,12 +786,12 @@ bool TaskManager::tryEnqueueIfBlocked(IndexTask::Grade grade, bool forceBypass, 
 void TaskManager::schedule()
 {
     if (hasRunningTask() || currentTask) {
-        qDebug() << "[TaskManager::schedule] Worker busy, skipping schedule";
+        qCDebug(logIndex) << "[TaskManager::schedule] Worker busy, skipping schedule";
         return;
     }
 
     if (taskQueue.isEmpty()) {
-        qDebug() << "[TaskManager::schedule] No tasks in queue";
+        qCDebug(logIndex) << "[TaskManager::schedule] No tasks in queue";
         return;
     }
 
@@ -810,12 +811,12 @@ void TaskManager::schedule()
     }
 
     if (bestIdx < 0) {
-        qInfo() << "[TaskManager::schedule] No runnable tasks in queue (blocked by environment)";
+        qCInfo(logIndex) << "[TaskManager::schedule] No runnable tasks in queue (blocked by environment)";
         return;
     }
 
     TaskQueueItem item = taskQueue.takeAt(bestIdx);
-    qInfo() << "[TaskManager::schedule] Scheduling task - type:" << static_cast<int>(item.type)
+    qCInfo(logIndex) << "[TaskManager::schedule] Scheduling task - type:" << static_cast<int>(item.type)
              << "grade:" << static_cast<int>(item.grade) << "remaining:" << taskQueue.count();
     startQueuedTask(item);
 }
@@ -899,7 +900,7 @@ QString TaskManager::currentIndexStatus() const
 
         // Should not reach here: canRun returned false but no known condition matched.
         // This can only happen with an unknown grade (None) — treat as Idle.
-        qWarning() << "[TaskManager::currentIndexStatus] Unreachable: canRun=false but no condition matched"
+        qCWarning(logIndex) << "[TaskManager::currentIndexStatus] Unreachable: canRun=false but no condition matched"
                     << "grade:" << static_cast<int>(headGrade)
                     << "battery:" << env.onBattery
                     << "powerSave:" << env.powerSaveMode
@@ -966,12 +967,12 @@ QString TaskManager::currentIndexStatus() const
 void TaskManager::onTaskFinished(IndexTask::Type type, HandlerResult result)
 {
     if (!currentTask) {
-        qWarning() << "[TaskManager::onTaskFinished] Received task finished signal but no current task exists";
+        qCWarning(logIndex) << "[TaskManager::onTaskFinished] Received task finished signal but no current task exists";
         return;
     }
 
     const QString taskPath = currentTask->taskPath();
-    qInfo() << "[TaskManager::onTaskFinished] Task finished - type:" << static_cast<int>(type)
+    qCInfo(logIndex) << "[TaskManager::onTaskFinished] Task finished - type:" << static_cast<int>(type)
              << "path:" << taskPath << "success:" << result.success << "interrupted:" << result.interrupted;
 
     // 在 handleCorruptedIndex / cleanupTask 置空 currentTask 之前捕获 forceBypass，
@@ -984,7 +985,7 @@ void TaskManager::onTaskFinished(IndexTask::Type type, HandlerResult result)
     // 冗余的。必须在 handleCorruptedIndex 之前清除：handleCorruptedIndex
     // 可能启动重建任务并提前 return，导致后续的 finalizeIndexState 不可达。
     if (wasForceBypass && isFullScanTask(type) && !result.interrupted && !taskQueue.isEmpty()) {
-        qInfo() << "[TaskManager::onTaskFinished] Clearing" << taskQueue.size()
+        qCInfo(logIndex) << "[TaskManager::onTaskFinished] Clearing" << taskQueue.size()
                  << "task(s) enqueued during force-bypass full-scan - full scan supersedes all incremental work";
         taskQueue.clear();
         updateBacklogState();
@@ -994,7 +995,7 @@ void TaskManager::onTaskFinished(IndexTask::Type type, HandlerResult result)
     if (handleCorruptedIndex(type, result, taskPath, wasForceBypass))
         return;
 
-    qDebug() << "[TaskManager::onTaskFinished] Task" << typeToString(type) << "for path" << taskPath
+    qCDebug(logIndex) << "[TaskManager::onTaskFinished] Task" << typeToString(type) << "for path" << taskPath
               << (result.success ? "completed successfully" : "failed");
 
     handleRootPathFailure(result.success, result.interrupted, taskPath);
@@ -1012,7 +1013,7 @@ void TaskManager::onTaskFinished(IndexTask::Type type, HandlerResult result)
     // 文件将停留在本任务完成前的旧值。cleanupTask 已同步置空 currentTask，
     // 此处守卫恒为真，仅保留防御意义。
     if (!hasRunningTask()) {
-        qDebug() << "[TaskManager::onTaskFinished] No more runnable tasks";
+        qCDebug(logIndex) << "[TaskManager::onTaskFinished] No more runnable tasks";
         finalizeIndexState(type, result);
     }
 
@@ -1028,11 +1029,11 @@ bool TaskManager::handleCorruptedIndex(IndexTask::Type type, const HandlerResult
     if (result.success || type != IndexTask::Type::Update)
         return false;
     if (!currentTask->isIndexCorrupted()) {
-        qInfo() << "[TaskManager::onTaskFinished] Update task failed but index is not corrupted, skipping rebuild - path:" << taskPath;
+        qCInfo(logIndex) << "[TaskManager::onTaskFinished] Update task failed but index is not corrupted, skipping rebuild - path:" << taskPath;
         return false;
     }
 
-    qWarning() << "[TaskManager::onTaskFinished] Update task failed due to index corruption, attempting rebuild - path:" << taskPath;
+    qCWarning(logIndex) << "[TaskManager::onTaskFinished] Update task failed due to index corruption, attempting rebuild - path:" << taskPath;
 
     if (m_context && m_context->stateStore())
         m_context->stateStore()->clearIndexDirectory();
@@ -1040,12 +1041,12 @@ bool TaskManager::handleCorruptedIndex(IndexTask::Type type, const HandlerResult
     cleanupTask();
 
     if (!taskQueue.isEmpty() && taskQueue.head().pathList.contains(taskPath)) {
-        qInfo() << "[TaskManager::onTaskFinished] Found queued task containing corrupted path, letting queue handle rebuild";
+        qCInfo(logIndex) << "[TaskManager::onTaskFinished] Found queued task containing corrupted path, letting queue handle rebuild";
     } else {
-        qInfo() << "[TaskManager::onTaskFinished] Starting rebuild task for corrupted index - path:" << taskPath;
+        qCInfo(logIndex) << "[TaskManager::onTaskFinished] Starting rebuild task for corrupted index - path:" << taskPath;
         if (startTask(IndexTask::Type::Create, QStringList { taskPath }, IndexTask::Grade::None, forceBypass))
             return true;   // 重建任务已启动
-        qCritical() << "[TaskManager::onTaskFinished] Failed to start rebuild task for path:" << taskPath;
+        qCCritical(logIndex) << "[TaskManager::onTaskFinished] Failed to start rebuild task for path:" << taskPath;
     }
 
     return false;
@@ -1058,7 +1059,7 @@ void TaskManager::handleRootPathFailure(bool success, bool interrupted, const QS
     if (!m_context || !m_context->profile().isPathInScope(taskPath))
         return;
 
-    qWarning() << "[TaskManager::onTaskFinished] Root indexing failed, clearing status - path:" << taskPath;
+    qCWarning(logIndex) << "[TaskManager::onTaskFinished] Root indexing failed, clearing status - path:" << taskPath;
     if (m_context->stateStore())
         m_context->stateStore()->removeIndexStatusFile();
 }
@@ -1070,11 +1071,11 @@ void TaskManager::updateIndexStatusOnSuccess(IndexTask::Type type, const Handler
     if (result.interrupted && type != IndexTask::Type::Create)
         return;
     if (!result.indexChanged && !isFullScanTask(type)) {
-        qDebug() << "[TaskManager::onTaskFinished] Task completed with no index changes, skipping status update";
+        qCDebug(logIndex) << "[TaskManager::onTaskFinished] Task completed with no index changes, skipping status update";
         return;
     }
 
-    qDebug() << "[TaskManager::onTaskFinished] Task completed with actual index changes, updating index status";
+    qCDebug(logIndex) << "[TaskManager::onTaskFinished] Task completed with actual index changes, updating index status";
     if (!m_context || !m_context->stateStore())
         return;
 
@@ -1105,7 +1106,7 @@ void TaskManager::finalizeIndexState(IndexTask::Type type, const HandlerResult &
         && m_context && m_context->stateStore()
         && m_context->stateStore()->isUpdateInProgress()) {
         m_context->stateStore()->setUpdateInProgress(false);
-        qInfo() << "[TaskManager::onTaskFinished] Task completed, updateInProgress cleared";
+        qCInfo(logIndex) << "[TaskManager::onTaskFinished] Task completed, updateInProgress cleared";
     }
 
     // 全量任务（Create/Update）成功即事实终结：createInProgress 的语义是
@@ -1125,7 +1126,7 @@ void TaskManager::finalizeIndexState(IndexTask::Type type, const HandlerResult &
     // setIndexState(Clean) 仍要求队列已空：还有排队任务就意味着有未完成的
     // 索引工作，保持 Dirty，由最后一个完成的任务置 Clean。
     if (!taskQueue.isEmpty()) {
-        qInfo() << "[TaskManager::onTaskFinished] Tasks still queued, keeping Dirty state";
+        qCInfo(logIndex) << "[TaskManager::onTaskFinished] Tasks still queued, keeping Dirty state";
         return;
     }
 
@@ -1134,13 +1135,13 @@ void TaskManager::finalizeIndexState(IndexTask::Type type, const HandlerResult &
             m_context->stateStore()->setIndexState(IndexUtility::IndexState::Clean);
         if (m_backlogTracker)
             m_backlogTracker->onFullScanFinished();
-        qInfo() << "[TaskManager::onTaskFinished] Full-scan task completed, index state set to clean";
+        qCInfo(logIndex) << "[TaskManager::onTaskFinished] Full-scan task completed, index state set to clean";
     } else if (!m_recoveryPending) {
         if (m_context && m_context->stateStore())
             m_context->stateStore()->setIndexState(IndexUtility::IndexState::Clean);
-        qInfo() << "[TaskManager::onTaskFinished] Incremental task completed, index state set to clean";
+        qCInfo(logIndex) << "[TaskManager::onTaskFinished] Incremental task completed, index state set to clean";
     } else {
-        qInfo() << "[TaskManager::onTaskFinished] Incremental task completed but recovery is pending, keeping Dirty state";
+        qCInfo(logIndex) << "[TaskManager::onTaskFinished] Incremental task completed but recovery is pending, keeping Dirty state";
     }
 }
 
@@ -1157,7 +1158,7 @@ bool TaskManager::hasQueuedTasks() const
 void TaskManager::setRecoveryPending(bool pending)
 {
     m_recoveryPending = pending;
-    qInfo() << "[TaskManager] Recovery pending state set to:" << pending;
+    qCInfo(logIndex) << "[TaskManager] Recovery pending state set to:" << pending;
 }
 
 bool TaskManager::isRecoveryPending() const
@@ -1168,18 +1169,18 @@ bool TaskManager::isRecoveryPending() const
 void TaskManager::stopCurrentTask()
 {
     if (currentTask) {
-        qInfo() << "[TaskManager::stopCurrentTask] Stopping current task - type:" << static_cast<int>(currentTask->taskType())
+        qCInfo(logIndex) << "[TaskManager::stopCurrentTask] Stopping current task - type:" << static_cast<int>(currentTask->taskType())
                  << "path:" << currentTask->taskPath();
         currentTask->stop();
     } else {
-        qDebug() << "[TaskManager::stopCurrentTask] No current task to stop";
+        qCDebug(logIndex) << "[TaskManager::stopCurrentTask] No current task to stop";
     }
 }
 
 void TaskManager::onEnabledChanged(bool enabled)
 {
     if (!enabled && !taskQueue.isEmpty()) {
-        qInfo() << "[TaskManager::onEnabledChanged] Index disabled, clearing"
+        qCInfo(logIndex) << "[TaskManager::onEnabledChanged] Index disabled, clearing"
                  << taskQueue.size() << "queued tasks";
         taskQueue.clear();
     }
@@ -1198,7 +1199,7 @@ bool TaskManager::flushPendingTasks(int timeoutMs)
     if (queuedIncrementalCount() > kFlushThreshold)
         return false;
 
-    qWarning() << "[TaskManager::flushPendingTasks] Flushing pending tasks on service exit -"
+    qCWarning(logIndex) << "[TaskManager::flushPendingTasks] Flushing pending tasks on service exit -"
                << "running:" << hasRunningTask()
                << "queued:" << taskQueue.size();
 
@@ -1229,7 +1230,7 @@ bool TaskManager::flushPendingTasks(int timeoutMs)
 
         const int remaining = static_cast<int>(timeoutMs - timer.elapsed());
         if (remaining <= 0) {
-            qWarning() << "[TaskManager::flushPendingTasks] Timeout expired,"
+            qCWarning(logIndex) << "[TaskManager::flushPendingTasks] Timeout expired,"
                        << "queued tasks remain:" << taskQueue.size();
             return false;
         }
@@ -1243,7 +1244,7 @@ bool TaskManager::flushPendingTasks(int timeoutMs)
         // notifiers, DBus events, or any other source.
         workerThread.quit();
         if (!workerThread.wait(remaining)) {
-            qWarning() << "[TaskManager::flushPendingTasks] Timed out waiting"
+            qCWarning(logIndex) << "[TaskManager::flushPendingTasks] Timed out waiting"
                        << "for running task to finish, queued tasks remain:"
                        << taskQueue.size();
             return false;
@@ -1303,14 +1304,14 @@ std::optional<QString> TaskManager::currentTaskPath() const
 void TaskManager::cleanupTask()
 {
     if (currentTask) {
-        qDebug() << "[TaskManager::cleanupTask] Cleaning up task resources - type:" << static_cast<int>(currentTask->taskType())
+        qCDebug(logIndex) << "[TaskManager::cleanupTask] Cleaning up task resources - type:" << static_cast<int>(currentTask->taskType())
                   << "path:" << currentTask->taskPath();
         disconnect(this, &TaskManager::startTaskInThread, currentTask, &IndexTask::start);
         currentTask->deleteLater();
         currentTask = nullptr;
         m_currentIncrementalPending = 0;
         updateBacklogState();
-        qDebug() << "[TaskManager::cleanupTask] Task cleanup completed";
+        qCDebug(logIndex) << "[TaskManager::cleanupTask] Task cleanup completed";
     }
 }
 
@@ -1335,7 +1336,7 @@ void TaskManager::maybeTrimHeap()
     const qint64 rssBefore = selfRssKb();
     // 每次任务边界记录堆状态：用于区分"空闲堆滞留"（trim 可回收）与
     // "活对象占用"（trim 无效），是现场判断 RSS 归因最直接的一条线索。
-    qDebug() << "[TaskManager] Post-task heap check - free:" << static_cast<qint64>(stats.freeBytes / 1024)
+    qCDebug(logIndex) << "[TaskManager] Post-task heap check - free:" << static_cast<qint64>(stats.freeBytes / 1024)
              << "kB, in-use:" << static_cast<qint64>(stats.usedBytes / 1024)
              << "kB, RSS:" << rssBefore << "kB";
     if (stats.freeBytes < kTrimFreeThresholdBytes)
@@ -1344,7 +1345,7 @@ void TaskManager::maybeTrimHeap()
     malloc_trim(0);
     m_lastTrimMsecs = now;
 
-    qDebug() << "[TaskManager] Heap trim - free before:" << static_cast<qint64>(stats.freeBytes / 1024)
+    qCDebug(logIndex) << "[TaskManager] Heap trim - free before:" << static_cast<qint64>(stats.freeBytes / 1024)
              << "kB, RSS:" << rssBefore << "->" << selfRssKb() << "kB";
 }
 
@@ -1422,7 +1423,7 @@ void TaskManager::removeDuplicateFullScanTasks(IndexTask::Type type, const QStri
                 : item.pathList;
         const QSet<QString> itemPathSet(itemPaths.begin(), itemPaths.end());
         if (newPathSet == itemPathSet) {
-            qInfo() << "[TaskManager] Removing duplicate full-scan task from queue - type:"
+            qCInfo(logIndex) << "[TaskManager] Removing duplicate full-scan task from queue - type:"
                      << static_cast<int>(item.type) << "path:" << item.path;
             taskQueue.removeAt(i);
         }
@@ -1466,7 +1467,7 @@ bool TaskManager::enqueueCompensationTask(const QStringList &paths)
     }
 
     taskQueue.enqueue(createCompensationTaskItem(paths));
-    qInfo() << "[TaskManager::enqueueCompensationTask] Queued directory compensation update for"
+    qCInfo(logIndex) << "[TaskManager::enqueueCompensationTask] Queued directory compensation update for"
              << paths.size() << "path(s), primary:" << paths.first();
 
     recordIngestedFiles(paths.size());
@@ -1488,7 +1489,7 @@ QStringList TaskManager::applyDirectoryMovePlans(const QHash<QString, QString> &
                                                                                            plan.fromPath,
                                                                                            plan.toPath);
         if (rewroteQueuedTasks) {
-            qInfo() << "[TaskManager::applyDirectoryMovePlans] Rewrote queued task paths for directory move:"
+            qCInfo(logIndex) << "[TaskManager::applyDirectoryMovePlans] Rewrote queued task paths for directory move:"
                      << plan.fromPath << "->" << plan.toPath;
         }
 

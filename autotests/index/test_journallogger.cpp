@@ -162,3 +162,19 @@ TEST(JournalLoggerTest, SubmissionDoesNotCrashOnDangerousPayload)
         EXPECT_TRUE(rc == 0 || rc < 0) << "unexpected return: " << rc;
     }
 }
+
+TEST(JournalLoggerTest, CategoryFieldComesFromLogContext)
+{
+    // Matches DTK's JournalAppender field name so journalctl can filter index
+    // logs by logging category.
+    QMessageLogContext ctx(kSampleFile, kSampleLine, kSampleFunc, "org.deepin.anything.index");
+    const JournalEntry entry = buildJournalEntry(QtInfoMsg, ctx, QStringLiteral("x"));
+    EXPECT_EQ(entry.category, QByteArray("CODE_CATEGORY=org.deepin.anything.index"));
+}
+
+TEST(JournalLoggerTest, MissingCategoryFallsBackToDefault)
+{
+    const JournalEntry entry =
+        buildJournalEntry(QtWarningMsg, QMessageLogContext(), QStringLiteral("msg"));
+    EXPECT_EQ(entry.category, QByteArray("CODE_CATEGORY=default"));
+}

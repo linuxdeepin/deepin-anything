@@ -26,6 +26,7 @@
 #include <QDir>
 #include <QDateTime>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_USE_NAMESPACE
 
@@ -41,7 +42,7 @@ std::unique_ptr<FileProvider> createAnythingFileProvider(const IndexContext &con
 
     const auto anythingOptions = context.profile().anythingSearchOptions();
 
-    qDebug() << "[TaskHandlers::createAnythingFileProvider] Attempting to use ANYTHING for profile:"
+    qCDebug(logIndex) << "[TaskHandlers::createAnythingFileProvider] Attempting to use ANYTHING for profile:"
               << context.profile().id() << "path:" << path
               << "file types:" << anythingOptions.fileTypes
               << "file extensions:" << anythingOptions.fileExtensions;
@@ -65,18 +66,18 @@ std::unique_ptr<FileProvider> createAnythingFileProvider(const IndexContext &con
         for (const QString &p : cliPaths) {
             cliResults.append(SearchResult(p));
         }
-        qInfo() << "[TaskHandlers::createAnythingFileProvider] CLI succeeded, obtained"
+        qCInfo(logIndex) << "[TaskHandlers::createAnythingFileProvider] CLI succeeded, obtained"
                  << cliResults.size() << "file listings for profile:" << context.profile().id();
         return std::make_unique<DirectFileListProvider>(cliResults);
     }
 
-    qInfo() << "[TaskHandlers::createAnythingFileProvider] CLI scan empty/failed,"
+    qCInfo(logIndex) << "[TaskHandlers::createAnythingFileProvider] CLI scan empty/failed,"
              << "falling back to SearchEngine API for profile:" << context.profile().id();
 
     QObject holder;
     SearchEngine *engine = SearchFactory::createEngine(SearchType::FileName, &holder);
     if (!engine) {
-        qWarning() << "[TaskHandlers::createAnythingFileProvider] Failed to create ANYTHING search engine for profile:"
+        qCWarning(logIndex) << "[TaskHandlers::createAnythingFileProvider] Failed to create ANYTHING search engine for profile:"
                     << context.profile().id();
         return nullptr;
     }
@@ -99,12 +100,12 @@ std::unique_ptr<FileProvider> createAnythingFileProvider(const IndexContext &con
     SearchQuery query = SearchFactory::createQuery("", SearchQuery::Type::Simple);
     const SearchResultExpected &result = engine->searchSync(query);
     if (!result.hasValue() || result->isEmpty()) {
-        qWarning() << "[TaskHandlers::createAnythingFileProvider] ANYTHING returned no results for profile:"
+        qCWarning(logIndex) << "[TaskHandlers::createAnythingFileProvider] ANYTHING returned no results for profile:"
                     << context.profile().id();
         return nullptr;
     }
 
-    qInfo() << "[TaskHandlers::createAnythingFileProvider] Successfully obtained file listings from ANYTHING for profile:"
+    qCInfo(logIndex) << "[TaskHandlers::createAnythingFileProvider] Successfully obtained file listings from ANYTHING for profile:"
              << context.profile().id() << "count:" << result.value().count();
     return std::make_unique<DirectFileListProvider>(result.value());
 }
@@ -129,25 +130,25 @@ public:
           m_batchCommitInterval(TextIndexConfig::instance().batchCommitInterval()),
           m_lastCommitCount(0)
     {
-        qDebug() << "[ProgressReporter] Initialized progress reporter with batch commit interval:" << m_batchCommitInterval;
+        qCDebug(logIndex) << "[ProgressReporter] Initialized progress reporter with batch commit interval:" << m_batchCommitInterval;
     }
 
     ~ProgressReporter()
     {
         // 确保最后一次进度能够显示
         emit ProgressNotifier::instance()->progressChanged(processedCount, totalCount);
-        qDebug() << "[ProgressReporter] Final progress report - processed:" << processedCount
+        qCDebug(logIndex) << "[ProgressReporter] Final progress report - processed:" << processedCount
                   << "total:" << totalCount << "indexChanged:" << m_indexChanged;
 
         // 如果有未提交的更改，进行最后一次提交
         if (m_writer && processedCount > m_lastCommitCount) {
             try {
                 m_writer->commit();
-                qDebug() << "[ProgressReporter] Final batch commit completed - processed:" << processedCount;
+                qCDebug(logIndex) << "[ProgressReporter] Final batch commit completed - processed:" << processedCount;
             } catch (const std::exception &e) {
-                qWarning() << "[ProgressReporter] Final batch commit failed:" << e.what();
+                qCWarning(logIndex) << "[ProgressReporter] Final batch commit failed:" << e.what();
             } catch (...) {
-                qWarning() << "[ProgressReporter] Final batch commit failed with unknown exception";
+                qCWarning(logIndex) << "[ProgressReporter] Final batch commit failed with unknown exception";
             }
         }
     }
@@ -155,7 +156,7 @@ public:
     void setTotal(qint64 count)
     {
         totalCount = count;
-        qInfo() << "[ProgressReporter::setTotal] Total count set to:" << count;
+        qCInfo(logIndex) << "[ProgressReporter::setTotal] Total count set to:" << count;
     }
 
     void setProcessedCount(qint64 count)
@@ -176,12 +177,12 @@ public:
             try {
                 m_writer->commit();
                 m_lastCommitCount = processedCount;
-                qDebug() << "[ProgressReporter::increment] Batch commit completed at count:" << processedCount;
+                qCDebug(logIndex) << "[ProgressReporter::increment] Batch commit completed at count:" << processedCount;
             } catch (const std::exception &e) {
-                qWarning() << "[ProgressReporter::increment] Batch commit failed at count:" << processedCount
+                qCWarning(logIndex) << "[ProgressReporter::increment] Batch commit failed at count:" << processedCount
                             << "error:" << e.what();
             } catch (...) {
-                qWarning() << "[ProgressReporter::increment] Batch commit failed with unknown exception at count:" << processedCount;
+                qCWarning(logIndex) << "[ProgressReporter::increment] Batch commit failed with unknown exception at count:" << processedCount;
             }
         }
 
@@ -192,7 +193,7 @@ public:
             lastReportTime = now;
             // 避免高频日志，只在特定间隔打印
             if (processedCount % 1000 == 0 || processedCount == totalCount) {
-                qDebug() << "[ProgressReporter::increment] Progress update - processed:" << processedCount
+                qCDebug(logIndex) << "[ProgressReporter::increment] Progress update - processed:" << processedCount
                           << "total:" << totalCount;
             }
         }
@@ -226,7 +227,7 @@ DocumentPtr createFileDocument(const IndexContext &context, const QString &file,
 {
     try {
         if (!context.documentBuilder()) {
-            qCritical() << "[createFileDocument] Missing document builder for profile:" << context.profile().id();
+            qCCritical(logIndex) << "[createFileDocument] Missing document builder for profile:" << context.profile().id();
             return nullptr;
         }
 
@@ -249,7 +250,7 @@ DocumentPtr createFileDocument(const IndexContext &context, const QString &file,
         if (!options.checksum.isEmpty()) {
             const QString cachedText = context.profile().lookupCachedText(options.checksum);
             if (!cachedText.isEmpty()) {
-                qInfo() << "[createFileDocument] Text cache hit for:" << file
+                qCInfo(logIndex) << "[createFileDocument] Text cache hit for:" << file
                          << "profile:" << context.profile().id()
                          << "checksum:" << options.checksum;
                 extraction = { .success = true,
@@ -276,7 +277,7 @@ DocumentPtr createFileDocument(const IndexContext &context, const QString &file,
         if (!extraction.deduplicated) {
             extraction = context.extractor()->extract(file, maxBytes);
             if (!extraction.success) {
-                qInfo() << "[createFileDocument] Failed to extract content from file:" << file
+                qCInfo(logIndex) << "[createFileDocument] Failed to extract content from file:" << file
                          << "profile:" << context.profile().id()
                          << "error:" << extraction.error;
             }
@@ -285,22 +286,22 @@ DocumentPtr createFileDocument(const IndexContext &context, const QString &file,
 
         return context.documentBuilder()->build(file, extraction.text, options);
     } catch (const LuceneException &e) {
-        qWarning() << "[createFileDocument] Create document failed with Lucene exception:" << file
+        qCWarning(logIndex) << "[createFileDocument] Create document failed with Lucene exception:" << file
                     << "error:" << QString::fromStdWString(e.getError());
     } catch (const std::exception &e) {
-        qWarning() << "[createFileDocument] Create document failed with exception:" << file
+        qCWarning(logIndex) << "[createFileDocument] Create document failed with exception:" << file
                     << "error:" << e.what();
     } catch (...) {
-        qWarning() << "[createFileDocument] Create document failed with unknown exception:" << file;
+        qCWarning(logIndex) << "[createFileDocument] Create document failed with unknown exception:" << file;
     }
 
     // 发生异常时返回一个空的基本文档，防止调用方受到影响
     try {
         DocumentPtr basicDoc = context.documentBuilder()->build(file, QString());
-        qDebug() << "[createFileDocument] Created basic document without content for:" << file;
+        qCDebug(logIndex) << "[createFileDocument] Created basic document without content for:" << file;
         return basicDoc;
     } catch (...) {
-        qCritical() << "[createFileDocument] Failed to create even a basic document for:" << file;
+        qCCritical(logIndex) << "[createFileDocument] Failed to create even a basic document for:" << file;
         return nullptr;   // 最坏情况，返回空指针，调用方需要检查
     }
 }
@@ -327,7 +328,7 @@ bool checkNeedUpdate(const IndexContext &context, const QString &file, const Ind
         DocumentPtr doc = searcher->doc(topDocs->scoreDocs[0]->doc, fieldSelector);
         QFileInfo fileInfo(file);
         if (!fileInfo.exists()) {
-            qDebug() << "[checkNeedUpdate] File no longer exists:" << file;
+            qCDebug(logIndex) << "[checkNeedUpdate] File no longer exists:" << file;
             return false;
         }
 
@@ -341,21 +342,21 @@ bool checkNeedUpdate(const IndexContext &context, const QString &file, const Ind
 
         bool needsUpdate = modifyEpoch.toStdWString() != storeTime;
         if (needsUpdate) {
-            qDebug() << "[checkNeedUpdate] File needs update:" << file
+            qCDebug(logIndex) << "[checkNeedUpdate] File needs update:" << file
                       << "stored time:" << QString::fromStdWString(storeTime)
                       << "current time:" << modifyEpoch;
         }
         return needsUpdate;
     } catch (const LuceneException &e) {
-        qWarning() << "[checkNeedUpdate] Check update failed with Lucene exception:" << file
+        qCWarning(logIndex) << "[checkNeedUpdate] Check update failed with Lucene exception:" << file
                     << "error:" << QString::fromStdWString(e.getError());
         return false;
     } catch (const std::exception &e) {
-        qWarning() << "[checkNeedUpdate] Check update failed with exception:" << file
+        qCWarning(logIndex) << "[checkNeedUpdate] Check update failed with exception:" << file
                     << "error:" << e.what();
         return false;
     } catch (...) {
-        qWarning() << "[checkNeedUpdate] Check update failed with unknown exception:" << file;
+        qCWarning(logIndex) << "[checkNeedUpdate] Check update failed with unknown exception:" << file;
         return false;
     }
 }
@@ -365,7 +366,7 @@ bool shouldSkipExcludedFile(const QString &path, const PathExcludeMatcher &exclu
     const QFileInfo fileInfo(path);
     const QString fileDir = fileInfo.absolutePath();
     if (excludeMatcher.shouldExclude(fileDir)) {
-        qDebug() << "[shouldSkipExcludedFile] Skipping blacklisted file:" << path
+        qCDebug(logIndex) << "[shouldSkipExcludedFile] Skipping blacklisted file:" << path
                   << "(directory:" << fileDir << "matches blacklist)";
         return true;
     }
@@ -383,11 +384,11 @@ void processFile(const IndexContext &context, const QString &path, const PathExc
         if (shouldSkipExcludedFile(path, excludeMatcher))
             return;
 #ifdef QT_DEBUG
-        qDebug() << "Adding [" << path << "]";
+        qCDebug(logIndex) << "Adding [" << path << "]";
 #endif
         DocumentPtr doc = createFileDocument(context, path, migrator);
         if (!doc) {
-            qWarning() << "[processFile] Failed to create document for:" << path;
+            qCWarning(logIndex) << "[processFile] Failed to create document for:" << path;
             return;
         }
         writer->addDocument(doc);
@@ -396,13 +397,13 @@ void processFile(const IndexContext &context, const QString &path, const PathExc
             reporter->increment();
         }
     } catch (const LuceneException &e) {
-        qWarning() << "[processFile] Process file failed with Lucene exception:" << path
+        qCWarning(logIndex) << "[processFile] Process file failed with Lucene exception:" << path
                     << "error:" << QString::fromStdWString(e.getError());
     } catch (const std::exception &e) {
-        qWarning() << "[processFile] Process file failed with exception:" << path
+        qCWarning(logIndex) << "[processFile] Process file failed with exception:" << path
                     << "error:" << e.what();
     } catch (...) {
-        qWarning() << "[processFile] Process file failed with unknown exception:" << path;
+        qCWarning(logIndex) << "[processFile] Process file failed with unknown exception:" << path;
     }
 }
 
@@ -421,17 +422,17 @@ void updateFile(const IndexContext &context, const QString &path, const PathExcl
         if (checkNeedUpdate(context, path, reader, &needAdd)) {
             DocumentPtr doc = createFileDocument(context, path, migrator);
             if (!doc) {
-                qWarning() << "[updateFile] Failed to create document for:" << path;
+                qCWarning(logIndex) << "[updateFile] Failed to create document for:" << path;
                 return;
             }
 
             if (needAdd) {
 #ifdef QT_DEBUG
-                qDebug() << "Adding [" << path << "]";
+                qCDebug(logIndex) << "Adding [" << path << "]";
 #endif
                 writer->addDocument(doc);
             } else {
-                qDebug() << "[updateFile] Updating existing file:" << path;
+                qCDebug(logIndex) << "[updateFile] Updating existing file:" << path;
                 TermPtr term = newLucene<Term>(context.profile().pathField(), path.toStdWString());
                 writer->updateDocument(term, doc);
             }
@@ -446,13 +447,13 @@ void updateFile(const IndexContext &context, const QString &path, const PathExcl
             }
         }
     } catch (const LuceneException &e) {
-        qWarning() << "[updateFile] Update file failed with Lucene exception:" << path
+        qCWarning(logIndex) << "[updateFile] Update file failed with Lucene exception:" << path
                     << "error:" << QString::fromStdWString(e.getError());
     } catch (const std::exception &e) {
-        qWarning() << "[updateFile] Update file failed with exception:" << path
+        qCWarning(logIndex) << "[updateFile] Update file failed with exception:" << path
                     << "error:" << e.what();
     } catch (...) {
-        qWarning() << "[updateFile] Update file failed with unknown exception:" << path;
+        qCWarning(logIndex) << "[updateFile] Update file failed with unknown exception:" << path;
     }
 }
 
@@ -460,7 +461,7 @@ void removeFile(const IndexContext &context, const QString &path, const IndexWri
 {
     try {
 #ifdef QT_DEBUG
-        qDebug() << "Remove [" << path << "]";
+        qCDebug(logIndex) << "Remove [" << path << "]";
 #endif
         TermPtr term = newLucene<Term>(context.profile().pathField(), path.toStdWString());
         writer->deleteDocuments(term);
@@ -469,13 +470,13 @@ void removeFile(const IndexContext &context, const QString &path, const IndexWri
             reporter->increment();
         }
     } catch (const LuceneException &e) {
-        qWarning() << "[removeFile] Remove file failed with Lucene exception:" << path
+        qCWarning(logIndex) << "[removeFile] Remove file failed with Lucene exception:" << path
                     << "error:" << QString::fromStdWString(e.getError());
     } catch (const std::exception &e) {
-        qWarning() << "[removeFile] Remove file failed with exception:" << path
+        qCWarning(logIndex) << "[removeFile] Remove file failed with exception:" << path
                     << "error:" << e.what();
     } catch (...) {
-        qWarning() << "[removeFile] Remove file failed with unknown exception:" << path;
+        qCWarning(logIndex) << "[removeFile] Remove file failed with unknown exception:" << path;
     }
 }
 
@@ -483,14 +484,14 @@ bool cleanupIndexs(const IndexContext &context, IndexReaderPtr reader, IndexWrit
 {
     try {
         if (!reader || !writer) {
-            qCritical() << "[cleanupIndexs] Invalid reader or writer for index cleanup";
+            qCCritical(logIndex) << "[cleanupIndexs] Invalid reader or writer for index cleanup";
             return false;
         }
 
-        qInfo() << "[cleanupIndexs] Starting index cleanup - checking for deleted files";
+        qCInfo(logIndex) << "[cleanupIndexs] Starting index cleanup - checking for deleted files";
         SearcherPtr searcher = newLucene<IndexSearcher>(reader);
         if (!searcher) {
-            qCritical() << "[cleanupIndexs] Failed to create searcher for index cleanup";
+            qCCritical(logIndex) << "[cleanupIndexs] Failed to create searcher for index cleanup";
             return false;
         }
 
@@ -504,15 +505,15 @@ bool cleanupIndexs(const IndexContext &context, IndexReaderPtr reader, IndexWrit
         WildcardQueryPtr allDocsQuery = newLucene<WildcardQuery>(allDocsTerm);
         TopDocsPtr allDocs = searcher->search(allDocsQuery, reader->maxDoc());
         if (!allDocs) {
-            qCritical() << "[cleanupIndexs] Search returned null result for index cleanup";
+            qCCritical(logIndex) << "[cleanupIndexs] Search returned null result for index cleanup";
             return false;
         }
 
-        qInfo() << "[cleanupIndexs] Found" << allDocs->totalHits << "documents to check";
+        qCInfo(logIndex) << "[cleanupIndexs] Found" << allDocs->totalHits << "documents to check";
 
         // Use static factory method to create configured blacklist matcher
         PathExcludeMatcher excludeMatcher = createExcludeMatcherForProfile(context.profile());
-        qDebug() << "[cleanupIndexs] Initialized with" << excludeMatcher.patternCount()
+        qCDebug(logIndex) << "[cleanupIndexs] Initialized with" << excludeMatcher.patternCount()
                   << "blacklist patterns";
 
         int removedCount = 0;
@@ -521,19 +522,19 @@ bool cleanupIndexs(const IndexContext &context, IndexReaderPtr reader, IndexWrit
         for (int32_t i = 0; i < allDocs->totalHits && running.isRunning() && !running.isPauseRequested(); ++i) {
             // Ensure scoreDocs[i] is not null before accessing ->doc
             if (!allDocs->scoreDocs || !allDocs->scoreDocs[i]) {
-                qWarning() << "[cleanupIndexs] Null scoreDoc at index" << i << "during index cleanup";
+                qCWarning(logIndex) << "[cleanupIndexs] Null scoreDoc at index" << i << "during index cleanup";
                 return false;
             }
 
             DocumentPtr doc = searcher->doc(allDocs->scoreDocs[i]->doc, fieldSelector);
             if (!doc) {   // Ensure document is valid
-                qWarning() << "[cleanupIndexs] Null document at index" << i << "during index cleanup";
+                qCWarning(logIndex) << "[cleanupIndexs] Null document at index" << i << "during index cleanup";
                 return false;
             }
 
             String pathValue = doc->get(context.profile().pathField());
             if (pathValue.empty()) {
-                qWarning() << "[cleanupIndexs] Document at index" << i << "has empty path during index cleanup";
+                qCWarning(logIndex) << "[cleanupIndexs] Document at index" << i << "has empty path during index cleanup";
                 return false;
             }
 
@@ -556,7 +557,7 @@ bool cleanupIndexs(const IndexContext &context, IndexReaderPtr reader, IndexWrit
                 if (!shouldDelete) {
                     const QString &fileDir = fileInfo.absolutePath();
                     if (excludeMatcher.shouldExclude(fileDir)) {
-                        qDebug() << "[cleanupIndexs] Removing blacklisted file from index:" << filePath
+                        qCDebug(logIndex) << "[cleanupIndexs] Removing blacklisted file from index:" << filePath
                                   << "(directory:" << fileDir << "matches blacklist)";
                         shouldDelete = true;
                     }
@@ -572,37 +573,37 @@ bool cleanupIndexs(const IndexContext &context, IndexReaderPtr reader, IndexWrit
                         removedCount++;
                     }
                 } catch (const std::exception &e) {
-                    qWarning() << "[cleanupIndexs] Failed to delete document:" << filePath
+                    qCWarning(logIndex) << "[cleanupIndexs] Failed to delete document:" << filePath
                                 << "error:" << e.what();
                     // 继续处理其他文档
                 } catch (...) {
-                    qWarning() << "[cleanupIndexs] Failed to delete document with unknown exception:" << filePath;
+                    qCWarning(logIndex) << "[cleanupIndexs] Failed to delete document with unknown exception:" << filePath;
                     // 继续处理其他文档
                 }
             }
         }
 
         if (removedCount > 0) {
-            qInfo() << "[cleanupIndexs] Index cleanup completed - removed" << removedCount << "deleted/unsupported/blacklisted files from index";
+            qCInfo(logIndex) << "[cleanupIndexs] Index cleanup completed - removed" << removedCount << "deleted/unsupported/blacklisted files from index";
             if (reporter) {
                 reporter->markIndexChanged();
             }
         } else {
-            qInfo() << "[cleanupIndexs] Index cleanup completed - no files needed removal";
+            qCInfo(logIndex) << "[cleanupIndexs] Index cleanup completed - no files needed removal";
         }
 
         return true;
     } catch (const LuceneException &e) {
-        qWarning() << "[cleanupIndexs] Index cleanup failed with Lucene exception:"
+        qCWarning(logIndex) << "[cleanupIndexs] Index cleanup failed with Lucene exception:"
                     << QString::fromStdWString(e.getError());
         // 继续执行，不要因为清理失败而中断整个更新过程
         return false;
     } catch (const std::exception &e) {
-        qWarning() << "[cleanupIndexs] Index cleanup failed with exception:" << e.what();
+        qCWarning(logIndex) << "[cleanupIndexs] Index cleanup failed with exception:" << e.what();
         // 继续执行，不要因为清理失败而中断整个更新过程
         return false;
     } catch (...) {
-        qWarning() << "[cleanupIndexs] Index cleanup failed with unknown exception";
+        qCWarning(logIndex) << "[cleanupIndexs] Index cleanup failed with unknown exception";
         // 继续执行，不要因为清理失败而中断整个更新过程
         return false;
     }
@@ -613,7 +614,7 @@ void removeDirectoryIndex(const IndexContext &context, const QString &dirPath, c
                           const IndexReaderPtr &reader, ProgressReporter *reporter)
 {
     try {
-        qInfo() << "[removeDirectoryIndex] Removing directory index for:" << dirPath;
+        qCInfo(logIndex) << "[removeDirectoryIndex] Removing directory index for:" << dirPath;
 
         SearcherPtr searcher = newLucene<IndexSearcher>(reader);
 
@@ -627,15 +628,15 @@ void removeDirectoryIndex(const IndexContext &context, const QString &dirPath, c
 
         // 检查allDocs是否有效
         if (!allDocs) {
-            qWarning() << "[removeDirectoryIndex] Search returned null result for directory:" << dirPath;
+            qCWarning(logIndex) << "[removeDirectoryIndex] Search returned null result for directory:" << dirPath;
             return;
         }
 
         if (allDocs->totalHits > 0) {
-            qInfo() << "[removeDirectoryIndex] Found" << allDocs->totalHits
+            qCInfo(logIndex) << "[removeDirectoryIndex] Found" << allDocs->totalHits
                      << "documents to remove from directory:" << dirPath;
         } else {
-            qDebug() << "[removeDirectoryIndex] No documents found for directory:" << dirPath;
+            qCDebug(logIndex) << "[removeDirectoryIndex] No documents found for directory:" << dirPath;
             return;
         }
 
@@ -656,16 +657,16 @@ void removeDirectoryIndex(const IndexContext &context, const QString &dirPath, c
             }
         }
 
-        qDebug() << "[removeDirectoryIndex] Successfully removed" << deleteCount
+        qCDebug(logIndex) << "[removeDirectoryIndex] Successfully removed" << deleteCount
                   << "documents from index for directory:" << dirPath;
     } catch (const LuceneException &e) {
-        qWarning() << "[removeDirectoryIndex] Remove directory index failed with Lucene exception:" << dirPath
+        qCWarning(logIndex) << "[removeDirectoryIndex] Remove directory index failed with Lucene exception:" << dirPath
                     << "error:" << QString::fromStdWString(e.getError());
     } catch (const std::exception &e) {
-        qWarning() << "[removeDirectoryIndex] Remove directory index failed with exception:" << dirPath
+        qCWarning(logIndex) << "[removeDirectoryIndex] Remove directory index failed with exception:" << dirPath
                     << "error:" << e.what();
     } catch (...) {
-        qWarning() << "[removeDirectoryIndex] Remove directory index failed with unknown exception:" << dirPath;
+        qCWarning(logIndex) << "[removeDirectoryIndex] Remove directory index failed with unknown exception:" << dirPath;
     }
 }
 
@@ -691,12 +692,12 @@ struct IndexAccessor
         try {
             if (reader) reader->close();
         } catch (...) {
-            qWarning() << "[IndexAccessor] Exception closing index reader";
+            qCWarning(logIndex) << "[IndexAccessor] Exception closing index reader";
         }
         try {
             if (writer) writer->close();
         } catch (...) {
-            qWarning() << "[IndexAccessor] Exception closing index writer";
+            qCWarning(logIndex) << "[IndexAccessor] Exception closing index writer";
         }
     }
 };
@@ -742,7 +743,7 @@ CreateResumeFileList resolveFileListForCreateResume(const IndexContext &context,
 
     auto provider = TaskHandlers::createFileProvider(context, path);
     if (!provider) {
-        qCritical() << "[resolveFileListForCreateResume] Failed to create file provider for path:" << path;
+        qCCritical(logIndex) << "[resolveFileListForCreateResume] Failed to create file provider for path:" << path;
         return resolved;
     }
 
@@ -754,7 +755,7 @@ CreateResumeFileList resolveFileListForCreateResume(const IndexContext &context,
         if (createInProgress && context.stateStore()) {
             context.stateStore()->setCreateFileListCache(resolved.fileList);
             context.stateStore()->setCreateCheckpoint(0);
-            qInfo() << "[resolveFileListForCreateResume] Cached" << resolved.fileList.size()
+            qCInfo(logIndex) << "[resolveFileListForCreateResume] Cached" << resolved.fileList.size()
                      << "files from ANYTHING for Create resume";
         }
     }
@@ -789,7 +790,7 @@ void processFileListWithCheckpoint(const IndexContext &context, const QStringLis
     int fileIndex = checkpoint;
     for (int i = checkpoint; i < fileList.size(); ++i) {
         if (!running.isRunning() || running.isPauseRequested()) {
-            qInfo() << "[processFileListWithCheckpoint] Processing interrupted at index" << i;
+            qCInfo(logIndex) << "[processFileListWithCheckpoint] Processing interrupted at index" << i;
             break;
         }
         updateFile(context, fileList[i], excludeMatcher, reader, writer, &reporter,
@@ -808,14 +809,14 @@ std::unique_ptr<FileProvider> TaskHandlers::createFileProvider(const IndexContex
         return provider;
     }
 
-    qInfo() << "[TaskHandlers::createFileProvider] Using FileSystemProvider for path:" << path;
+    qCInfo(logIndex) << "[TaskHandlers::createFileProvider] Using FileSystemProvider for path:" << path;
     return std::make_unique<FileSystemProvider>(context.profile(), path);
 }
 
 // 创建文件列表提供者
 std::unique_ptr<FileProvider> TaskHandlers::createFileListProvider(const IndexContext &context, const QStringList &fileList)
 {
-    qInfo() << "[TaskHandlers::createFileListProvider] Creating file list provider with" << fileList.size() << "files";
+    qCInfo(logIndex) << "[TaskHandlers::createFileListProvider] Creating file list provider with" << fileList.size() << "files";
     return std::make_unique<MixedPathListProvider>(context.profile(), fileList);
 }
 
@@ -823,12 +824,12 @@ std::unique_ptr<FileProvider> TaskHandlers::createFileListProvider(const IndexCo
 TaskHandler TaskHandlers::CreateIndexHandler(const IndexContext &context)
 {
     return [context](const QString &path, TaskState &running) -> HandlerResult {
-        qInfo() << "[CreateIndexHandler] Starting index creation for path:" << path;
+        qCInfo(logIndex) << "[CreateIndexHandler] Starting index creation for path:" << path;
 
         HandlerResult result { false, false, false };
         QDir dir;
         if (!dir.exists(path)) {
-            qCritical() << "[CreateIndexHandler] Source directory doesn't exist:" << path;
+            qCCritical(logIndex) << "[CreateIndexHandler] Source directory doesn't exist:" << path;
             return result;
         }
 
@@ -842,10 +843,10 @@ TaskHandler TaskHandlers::CreateIndexHandler(const IndexContext &context)
             // ensure index directory exists (prepare() may have renamed it away)
             if (!dir.exists(indexDir)) {
                 if (!dir.mkpath(indexDir)) {
-                    qCritical() << "[CreateIndexHandler] Unable to create index directory:" << indexDir;
+                    qCCritical(logIndex) << "[CreateIndexHandler] Unable to create index directory:" << indexDir;
                     return result;
                 }
-                qInfo() << "[CreateIndexHandler] Created index directory:" << indexDir;
+                qCInfo(logIndex) << "[CreateIndexHandler] Created index directory:" << indexDir;
             }
 
             // prepare() 可能将旧索引目录重命名为 .old，导致 status 文件随旧目录被移走。
@@ -854,7 +855,7 @@ TaskHandler TaskHandlers::CreateIndexHandler(const IndexContext &context)
             if (migrator.isActive() && context.stateStore()) {
                 context.stateStore()->saveIndexStatus(QDateTime::currentDateTime());
                 context.stateStore()->setCreateInProgress(true);
-                qInfo() << "[CreateIndexHandler] Re-saved index status (with createInProgress) after migration rename";
+                qCInfo(logIndex) << "[CreateIndexHandler] Re-saved index status (with createInProgress) after migration rename";
             }
 
             IndexWriterPtr writer = newLucene<IndexWriter>(
@@ -868,33 +869,33 @@ TaskHandler TaskHandlers::CreateIndexHandler(const IndexContext &context)
                 try {
                     if (writer) {
                         writer->close();
-                        qDebug() << "[CreateIndexHandler] Index writer closed successfully";
+                        qCDebug(logIndex) << "[CreateIndexHandler] Index writer closed successfully";
                     }
                 } catch (...) {
-                    qWarning() << "[CreateIndexHandler] Exception occurred while closing index writer";
+                    qCWarning(logIndex) << "[CreateIndexHandler] Exception occurred while closing index writer";
                 }
             });
 
-            qInfo() << "[CreateIndexHandler] Index writer initialized, target directory:" << indexDir;
+            qCInfo(logIndex) << "[CreateIndexHandler] Index writer initialized, target directory:" << indexDir;
 
             writer->deleteAll();
-            qInfo() << "[CreateIndexHandler] Cleared existing index data";
+            qCInfo(logIndex) << "[CreateIndexHandler] Cleared existing index data";
 
             // 使用文件提供者遍历文件
             auto provider = createFileProvider(context, path);
             if (!provider) {
-                qCritical() << "[CreateIndexHandler] Failed to create file provider for path:" << path;
+                qCCritical(logIndex) << "[CreateIndexHandler] Failed to create file provider for path:" << path;
                 return result;
             }
 
             if (provider->name() == "DirectFileListProvider") {
                 result.useAnything = true;
-                qInfo() << "[CreateIndexHandler] Using ANYTHING for file discovery";
+                qCInfo(logIndex) << "[CreateIndexHandler] Using ANYTHING for file discovery";
                 if (context.stateStore()) {
                     auto *directProvider = static_cast<DirectFileListProvider *>(provider.get());
                     context.stateStore()->setCreateFileListCache(directProvider->filePaths());
                     context.stateStore()->setCreateCheckpoint(0);
-                    qInfo() << "[CreateIndexHandler] Cached" << directProvider->totalCount() << "files from ANYTHING";
+                    qCInfo(logIndex) << "[CreateIndexHandler] Cached" << directProvider->totalCount() << "files from ANYTHING";
                 }
             }
 
@@ -902,7 +903,7 @@ TaskHandler TaskHandlers::CreateIndexHandler(const IndexContext &context)
             const PathExcludeMatcher excludeMatcher = createExcludeMatcherForProfile(context.profile());
             qint64 totalCount = provider->totalCount();
             reporter.setTotal(totalCount);
-            qInfo() << "[CreateIndexHandler] Starting file processing, estimated total files:" << totalCount;
+            qCInfo(logIndex) << "[CreateIndexHandler] Starting file processing, estimated total files:" << totalCount;
 
             int fileIndex = 0;
             provider->traverse(running, [&](const QString &file) {
@@ -913,7 +914,7 @@ TaskHandler TaskHandlers::CreateIndexHandler(const IndexContext &context)
             });
 
             if (running.isPauseRequested()) {
-                qInfo() << "[CreateIndexHandler] Index creation paused by scheduler request";
+                qCInfo(logIndex) << "[CreateIndexHandler] Index creation paused by scheduler request";
                 writer->commit();
                 result.paused = true;
                 result.success = false;
@@ -923,7 +924,7 @@ TaskHandler TaskHandlers::CreateIndexHandler(const IndexContext &context)
             // Only the creation of an index that is interrupted is also considered a failure
             // Created indexes must be guaranteed to be complete
             if (!running.isRunning()) {
-                qWarning() << "[CreateIndexHandler] Index creation was interrupted by user request";
+                qCWarning(logIndex) << "[CreateIndexHandler] Index creation was interrupted by user request";
                 result.interrupted = true;
                 result.success = false;   // 创建被打断若不失败索引是不完整的
                 return result;
@@ -931,26 +932,26 @@ TaskHandler TaskHandlers::CreateIndexHandler(const IndexContext &context)
 
             // ProgressReporter的析构函数会处理最后的commit，但为了确保在optimize前所有更改都已提交
             // 我们显式调用一次commit
-            qDebug() << "[CreateIndexHandler] Ensuring all changes are committed before optimization";
+            qCDebug(logIndex) << "[CreateIndexHandler] Ensuring all changes are committed before optimization";
             writer->commit();
 
-            qDebug() << "[CreateIndexHandler] Starting index optimization";
+            qCDebug(logIndex) << "[CreateIndexHandler] Starting index optimization";
             writer->optimize();
-            qDebug() << "[CreateIndexHandler] Index optimization completed";
+            qCDebug(logIndex) << "[CreateIndexHandler] Index optimization completed";
 
             // 索引完整创建成功，清理旧索引数据
             migrator.cleanup();
 
             result.success = true;
             result.indexChanged = reporter.indexChanged();
-            qDebug() << "[CreateIndexHandler] Index creation completed successfully for path:" << path;
+            qCDebug(logIndex) << "[CreateIndexHandler] Index creation completed successfully for path:" << path;
 
             return result;
         } catch (const LuceneException &e) {
-            qCritical() << "[CreateIndexHandler] Index creation failed with Lucene exception:"
+            qCCritical(logIndex) << "[CreateIndexHandler] Index creation failed with Lucene exception:"
                          << QString::fromStdWString(e.getError());
         } catch (const std::exception &e) {
-            qCritical() << "[CreateIndexHandler] Index creation failed with exception:" << e.what();
+            qCCritical(logIndex) << "[CreateIndexHandler] Index creation failed with exception:" << e.what();
         }
 
         return result;
@@ -960,7 +961,7 @@ TaskHandler TaskHandlers::CreateIndexHandler(const IndexContext &context)
 TaskHandler TaskHandlers::UpdateIndexHandler(const IndexContext &context, bool skipStaleCleanup)
 {
     return [context, skipStaleCleanup](const QString &path, TaskState &running) -> HandlerResult {
-        qInfo() << "[UpdateIndexHandler] Starting index update for path:" << path
+        qCInfo(logIndex) << "[UpdateIndexHandler] Starting index update for path:" << path
                  << "skipStaleCleanup:" << skipStaleCleanup;
         HandlerResult result { false, false, false };
 
@@ -980,14 +981,14 @@ TaskHandler TaskHandlers::UpdateIndexHandler(const IndexContext &context, bool s
                 // 内部恢复类更新：删除条目由增量事件维护，跳过全库清理以避免
                 // 大索引下的分钟级清理开销。丢失窗口内被删文件的 ghost 条目
                 // 留待下一次用户手动更新（默认执行清理）。
-                qInfo() << "[UpdateIndexHandler] Skipping stale-entry cleanup (internal recovery update)";
+                qCInfo(logIndex) << "[UpdateIndexHandler] Skipping stale-entry cleanup (internal recovery update)";
             } else if (!cleanupIndexs(context, accessor.reader, accessor.writer, running, &reporter)) {
-                qCritical() << "[UpdateIndexHandler] Index cleanup failed, aborting update";
+                qCCritical(logIndex) << "[UpdateIndexHandler] Index cleanup failed, aborting update";
                 result.success = false;
                 result.fatal = true;
                 return result;
             } else if (running.isPauseRequested()) {
-                qInfo() << "[UpdateIndexHandler] Index update paused during index cleanup";
+                qCInfo(logIndex) << "[UpdateIndexHandler] Index update paused during index cleanup";
                 accessor.writer->commit();
                 result.paused = true;
                 result.success = false;
@@ -997,17 +998,17 @@ TaskHandler TaskHandlers::UpdateIndexHandler(const IndexContext &context, bool s
             const PathExcludeMatcher excludeMatcher = createExcludeMatcherForProfile(context.profile());
             auto provider = createFileProvider(context, path);
             if (!provider) {
-                qCritical() << "[UpdateIndexHandler] Failed to create file provider for path:" << path;
+                qCCritical(logIndex) << "[UpdateIndexHandler] Failed to create file provider for path:" << path;
                 return result;
             }
 
             if (provider->name() == "DirectFileListProvider") {
                 result.useAnything = true;
-                qInfo() << "[UpdateIndexHandler] Using ANYTHING for file discovery";
+                qCInfo(logIndex) << "[UpdateIndexHandler] Using ANYTHING for file discovery";
             }
 
             reporter.setTotal(provider->totalCount());
-            qDebug() << "[UpdateIndexHandler] Starting file update processing, estimated total files:" << provider->totalCount();
+            qCDebug(logIndex) << "[UpdateIndexHandler] Starting file update processing, estimated total files:" << provider->totalCount();
 
             provider->traverse(running, [&](const QString &file) {
                 updateFile(context, file, excludeMatcher, accessor.reader, accessor.writer, &reporter,
@@ -1015,7 +1016,7 @@ TaskHandler TaskHandlers::UpdateIndexHandler(const IndexContext &context, bool s
             });
 
             if (running.isPauseRequested()) {
-                qInfo() << "[UpdateIndexHandler] Index update paused by scheduler request";
+                qCInfo(logIndex) << "[UpdateIndexHandler] Index update paused by scheduler request";
                 accessor.writer->commit();
                 result.paused = true;
                 result.success = false;
@@ -1023,7 +1024,7 @@ TaskHandler TaskHandlers::UpdateIndexHandler(const IndexContext &context, bool s
             }
 
             if (!running.isRunning()) {
-                qWarning() << "[UpdateIndexHandler] Index update was interrupted by user request";
+                qCWarning(logIndex) << "[UpdateIndexHandler] Index update was interrupted by user request";
                 result.interrupted = true;
             }
 
@@ -1033,14 +1034,14 @@ TaskHandler TaskHandlers::UpdateIndexHandler(const IndexContext &context, bool s
 
             result.success = true;
             result.indexChanged = reporter.indexChanged();
-            qDebug() << "[UpdateIndexHandler] Index update completed successfully for path:" << path;
+            qCDebug(logIndex) << "[UpdateIndexHandler] Index update completed successfully for path:" << path;
             return result;
         } catch (const LuceneException &e) {
-            qCritical() << "[UpdateIndexHandler] Index update failed with Lucene exception, index may be corrupted:"
+            qCCritical(logIndex) << "[UpdateIndexHandler] Index update failed with Lucene exception, index may be corrupted:"
                          << QString::fromStdWString(e.getError());
             throw;
         } catch (const std::exception &e) {
-            qCritical() << "[UpdateIndexHandler] Index update failed with exception:" << e.what();
+            qCCritical(logIndex) << "[UpdateIndexHandler] Index update failed with exception:" << e.what();
         }
 
         return result;
@@ -1050,7 +1051,7 @@ TaskHandler TaskHandlers::UpdateIndexHandler(const IndexContext &context, bool s
 TaskHandler TaskHandlers::CreateResumeHandler(const IndexContext &context)
 {
     return [context](const QString &path, TaskState &running) -> HandlerResult {
-        qInfo() << "[CreateResumeHandler] Resuming index creation for path:" << path;
+        qCInfo(logIndex) << "[CreateResumeHandler] Resuming index creation for path:" << path;
         HandlerResult result { false, false, false };
 
         QString indexDir = context.profile().indexDirectory();
@@ -1065,19 +1066,19 @@ TaskHandler TaskHandlers::CreateResumeHandler(const IndexContext &context)
             ProgressReporter reporter(accessor.writer);
             const PathExcludeMatcher excludeMatcher = createExcludeMatcherForProfile(context.profile());
 
-            qInfo() << "[CreateResumeHandler] Create in progress, skipping cleanup";
+            qCInfo(logIndex) << "[CreateResumeHandler] Create in progress, skipping cleanup";
 
             auto resolved = resolveFileListForCreateResume(context, path, true);
 
             if (!resolved.hasFileList) {
                 auto provider = createFileProvider(context, path);
                 if (!provider) {
-                    qCritical() << "[CreateResumeHandler] Failed to create file provider for path:" << path;
+                    qCCritical(logIndex) << "[CreateResumeHandler] Failed to create file provider for path:" << path;
                     return result;
                 }
 
                 reporter.setTotal(provider->totalCount());
-                qDebug() << "[CreateResumeHandler] Starting BFS file update processing";
+                qCDebug(logIndex) << "[CreateResumeHandler] Starting BFS file update processing";
 
                 int bfsIndex = 0;
                 provider->traverse(running, [&](const QString &file) {
@@ -1088,14 +1089,14 @@ TaskHandler TaskHandlers::CreateResumeHandler(const IndexContext &context)
                 });
 
                 if (running.isPauseRequested()) {
-                    qInfo() << "[CreateResumeHandler] Paused by scheduler request";
+                    qCInfo(logIndex) << "[CreateResumeHandler] Paused by scheduler request";
                     accessor.writer->commit();
                     result.paused = true;
                     result.success = false;
                     return result;
                 }
                 if (!running.isRunning()) {
-                    qWarning() << "[CreateResumeHandler] Interrupted by user request";
+                    qCWarning(logIndex) << "[CreateResumeHandler] Interrupted by user request";
                     result.interrupted = true;
                 }
                 accessor.writer->commit();
@@ -1109,7 +1110,7 @@ TaskHandler TaskHandlers::CreateResumeHandler(const IndexContext &context)
             result.useAnything = resolved.useAnything;
             reporter.setTotal(resolved.fileList.size());
             reporter.setProcessedCount(resolved.checkpoint);
-            qInfo() << "[CreateResumeHandler] Processing" << resolved.fileList.size()
+            qCInfo(logIndex) << "[CreateResumeHandler] Processing" << resolved.fileList.size()
                      << "files from checkpoint" << resolved.checkpoint;
 
             processFileListWithCheckpoint(context, resolved.fileList, resolved.checkpoint,
@@ -1117,7 +1118,7 @@ TaskHandler TaskHandlers::CreateResumeHandler(const IndexContext &context)
                                           accessor.reader, accessor.writer, reporter, migrator, running);
 
             if (running.isPauseRequested()) {
-                qInfo() << "[CreateResumeHandler] Paused by scheduler request";
+                qCInfo(logIndex) << "[CreateResumeHandler] Paused by scheduler request";
                 accessor.writer->commit();
                 result.paused = true;
                 result.success = false;
@@ -1125,7 +1126,7 @@ TaskHandler TaskHandlers::CreateResumeHandler(const IndexContext &context)
             }
 
             if (!running.isRunning()) {
-                qWarning() << "[CreateResumeHandler] Interrupted by user request";
+                qCWarning(logIndex) << "[CreateResumeHandler] Interrupted by user request";
                 result.interrupted = true;
             }
 
@@ -1135,14 +1136,14 @@ TaskHandler TaskHandlers::CreateResumeHandler(const IndexContext &context)
 
             result.success = true;
             result.indexChanged = reporter.indexChanged();
-            qDebug() << "[CreateResumeHandler] Completed successfully for path:" << path;
+            qCDebug(logIndex) << "[CreateResumeHandler] Completed successfully for path:" << path;
             return result;
         } catch (const LuceneException &e) {
-            qCritical() << "[CreateResumeHandler] Failed with Lucene exception, index may be corrupted:"
+            qCCritical(logIndex) << "[CreateResumeHandler] Failed with Lucene exception, index may be corrupted:"
                          << QString::fromStdWString(e.getError());
             throw;
         } catch (const std::exception &e) {
-            qCritical() << "[CreateResumeHandler] Failed with exception:" << e.what();
+            qCCritical(logIndex) << "[CreateResumeHandler] Failed with exception:" << e.what();
         }
 
         return result;
@@ -1154,7 +1155,7 @@ TaskHandler TaskHandlers::CreateOrUpdateFileListHandler(const IndexContext &cont
 {
     return [context, fileList](const QString &path, TaskState &running) -> HandlerResult {
         Q_UNUSED(path)
-        qInfo() << "[CreateOrUpdateFileListHandler] Creating/Updating index for file list with" << fileList.size() << "entries";
+        qCInfo(logIndex) << "[CreateOrUpdateFileListHandler] Creating/Updating index for file list with" << fileList.size() << "entries";
         HandlerResult result { false, false, false };
 
         QString indexDir = context.profile().indexDirectory();
@@ -1168,10 +1169,10 @@ TaskHandler TaskHandlers::CreateOrUpdateFileListHandler(const IndexContext &cont
                 try {
                     if (reader) {
                         reader->close();
-                        qDebug() << "[CreateOrUpdateFileListHandler] Index reader closed successfully";
+                        qCDebug(logIndex) << "[CreateOrUpdateFileListHandler] Index reader closed successfully";
                     }
                 } catch (...) {
-                    qWarning() << "[CreateOrUpdateFileListHandler] Exception occurred while closing index reader";
+                    qCWarning(logIndex) << "[CreateOrUpdateFileListHandler] Exception occurred while closing index reader";
                 }
             });
 
@@ -1186,19 +1187,19 @@ TaskHandler TaskHandlers::CreateOrUpdateFileListHandler(const IndexContext &cont
                 try {
                     if (writer) {
                         writer->close();
-                        qDebug() << "[CreateOrUpdateFileListHandler] Index writer closed successfully";
+                        qCDebug(logIndex) << "[CreateOrUpdateFileListHandler] Index writer closed successfully";
                     }
                 } catch (...) {
-                    qWarning() << "[CreateOrUpdateFileListHandler] Exception occurred while closing index writer";
+                    qCWarning(logIndex) << "[CreateOrUpdateFileListHandler] Exception occurred while closing index writer";
                 }
             });
 
-            qDebug() << "[CreateOrUpdateFileListHandler] Index reader and writer initialized for directory:" << indexDir;
+            qCDebug(logIndex) << "[CreateOrUpdateFileListHandler] Index reader and writer initialized for directory:" << indexDir;
 
             // 使用文件列表提供者遍历文件
             auto provider = createFileListProvider(context, fileList);
             if (!provider) {
-                qCritical() << "[CreateOrUpdateFileListHandler] Failed to create file list provider";
+                qCCritical(logIndex) << "[CreateOrUpdateFileListHandler] Failed to create file list provider";
                 return result;
             }
 
@@ -1206,14 +1207,14 @@ TaskHandler TaskHandlers::CreateOrUpdateFileListHandler(const IndexContext &cont
             const PathExcludeMatcher excludeMatcher = createExcludeMatcherForProfile(context.profile());
             qint64 totalCount = provider->totalCount();
             reporter.setTotal(totalCount);
-            qInfo() << "[CreateOrUpdateFileListHandler] Starting file list processing, total files:" << totalCount;
+            qCInfo(logIndex) << "[CreateOrUpdateFileListHandler] Starting file list processing, total files:" << totalCount;
 
             provider->traverse(running, [&](const QString &file) {
                 updateFile(context, file, excludeMatcher, reader, writer, &reporter);
             });
 
             if (running.isPauseRequested()) {
-                qInfo() << "[CreateOrUpdateFileListHandler] File list update paused by scheduler request";
+                qCInfo(logIndex) << "[CreateOrUpdateFileListHandler] File list update paused by scheduler request";
                 writer->commit();
                 result.paused = true;
                 result.success = false;
@@ -1222,24 +1223,24 @@ TaskHandler TaskHandlers::CreateOrUpdateFileListHandler(const IndexContext &cont
             }
 
             if (!running.isRunning()) {
-                qWarning() << "[CreateOrUpdateFileListHandler] File list update was interrupted by user request";
+                qCWarning(logIndex) << "[CreateOrUpdateFileListHandler] File list update was interrupted by user request";
                 result.interrupted = true;
             }
 
             // ProgressReporter的析构函数会处理最后的commit
             result.success = true;
             result.indexChanged = reporter.indexChanged();
-            qDebug() << "[CreateOrUpdateFileListHandler] File list index update completed successfully";
+            qCDebug(logIndex) << "[CreateOrUpdateFileListHandler] File list index update completed successfully";
 
             return result;
         } catch (const LuceneException &e) {
             // Lucene异常表示索引损坏
-            qCritical() << "[CreateOrUpdateFileListHandler] File list update failed with Lucene exception, index may be corrupted:"
+            qCCritical(logIndex) << "[CreateOrUpdateFileListHandler] File list update failed with Lucene exception, index may be corrupted:"
                          << QString::fromStdWString(e.getError());
             throw;   // 重新抛出异常，让 IndexTask 捕获并处理
         } catch (const std::exception &e) {
             // 其他异常不需要重建
-            qCritical() << "[CreateOrUpdateFileListHandler] File list update failed with exception:" << e.what();
+            qCCritical(logIndex) << "[CreateOrUpdateFileListHandler] File list update failed with exception:" << e.what();
         }
 
         return result;
@@ -1251,7 +1252,7 @@ TaskHandler TaskHandlers::RemoveFileListHandler(const IndexContext &context, con
 {
     return [context, fileList](const QString &path, TaskState &running) -> HandlerResult {
         Q_UNUSED(path)
-        qInfo() << "[RemoveFileListHandler] Removing index for" << fileList.size() << "files/directories";
+        qCInfo(logIndex) << "[RemoveFileListHandler] Removing index for" << fileList.size() << "files/directories";
         HandlerResult result { false, false, false };
 
         QString indexDir = context.profile().indexDirectory();
@@ -1266,10 +1267,10 @@ TaskHandler TaskHandlers::RemoveFileListHandler(const IndexContext &context, con
                 try {
                     if (reader) {
                         reader->close();
-                        qDebug() << "[RemoveFileListHandler] Index reader closed successfully";
+                        qCDebug(logIndex) << "[RemoveFileListHandler] Index reader closed successfully";
                     }
                 } catch (...) {
-                    qWarning() << "[RemoveFileListHandler] Exception occurred while closing index reader";
+                    qCWarning(logIndex) << "[RemoveFileListHandler] Exception occurred while closing index reader";
                 }
             });
 
@@ -1285,18 +1286,18 @@ TaskHandler TaskHandlers::RemoveFileListHandler(const IndexContext &context, con
                 try {
                     if (writer) {
                         writer->close();
-                        qDebug() << "[RemoveFileListHandler] Index writer closed successfully";
+                        qCDebug(logIndex) << "[RemoveFileListHandler] Index writer closed successfully";
                     }
                 } catch (...) {
-                    qWarning() << "[RemoveFileListHandler] Exception occurred while closing index writer";
+                    qCWarning(logIndex) << "[RemoveFileListHandler] Exception occurred while closing index writer";
                 }
             });
 
-            qDebug() << "[RemoveFileListHandler] Index reader and writer initialized for directory:" << indexDir;
+            qCDebug(logIndex) << "[RemoveFileListHandler] Index reader and writer initialized for directory:" << indexDir;
 
             ProgressReporter reporter(writer);
             reporter.setTotal(fileList.size());
-            qInfo() << "[RemoveFileListHandler] Starting file removal processing, total items:" << fileList.size();
+            qCInfo(logIndex) << "[RemoveFileListHandler] Starting file removal processing, total items:" << fileList.size();
 
             SearcherPtr searcher = newLucene<IndexSearcher>(reader);
 
@@ -1306,7 +1307,7 @@ TaskHandler TaskHandlers::RemoveFileListHandler(const IndexContext &context, con
             // 遍历文件列表，通过索引查询判断是文件还是目录
             for (const QString &itemPath : fileList) {
                 if (!running.isRunning()) {
-                    qInfo() << "[RemoveFileListHandler] File removal was interrupted by user request";
+                    qCInfo(logIndex) << "[RemoveFileListHandler] File removal was interrupted by user request";
                     break;
                 }
 
@@ -1322,31 +1323,31 @@ TaskHandler TaskHandlers::RemoveFileListHandler(const IndexContext &context, con
                     // 对不存在的路径 deleteDocuments 是幂等 no-op
                     removeFile(context, itemPath, writer, &reporter);
                     directoriesRemoved++;
-                    qDebug() << "[RemoveFileListHandler] Processed directory removal:" << itemPath;
+                    qCDebug(logIndex) << "[RemoveFileListHandler] Processed directory removal:" << itemPath;
                 } else {
                     // 无子文件，直接删除；deleteDocuments 是幂等的，不存在的路径是安全 no-op
                     removeFile(context, itemPath, writer, &reporter);
                     filesRemoved++;
-                    qDebug() << "[RemoveFileListHandler] Removed file from index:" << itemPath;
+                    qCDebug(logIndex) << "[RemoveFileListHandler] Removed file from index:" << itemPath;
                 }
             }
 
             if (!running.isRunning()) {
-                qWarning() << "[RemoveFileListHandler] File removal task was interrupted by user request";
+                qCWarning(logIndex) << "[RemoveFileListHandler] File removal task was interrupted by user request";
                 result.interrupted = true;
             }
 
             // ProgressReporter的析构函数会处理最后的commit
             result.success = true;
             result.indexChanged = reporter.indexChanged();
-            qDebug() << "[RemoveFileListHandler] File removal completed successfully - files:" << filesRemoved
+            qCDebug(logIndex) << "[RemoveFileListHandler] File removal completed successfully - files:" << filesRemoved
                       << "directories:" << directoriesRemoved;
             return result;
         } catch (const LuceneException &e) {
-            qCritical() << "[RemoveFileListHandler] File removal failed with Lucene exception:"
+            qCCritical(logIndex) << "[RemoveFileListHandler] File removal failed with Lucene exception:"
                          << QString::fromStdWString(e.getError());
         } catch (const std::exception &e) {
-            qCritical() << "[RemoveFileListHandler] File removal failed with exception:" << e.what();
+            qCCritical(logIndex) << "[RemoveFileListHandler] File removal failed with exception:" << e.what();
         }
 
         return result;
@@ -1358,7 +1359,7 @@ TaskHandler TaskHandlers::MoveFileListHandler(const IndexContext &context, const
 {
     return [context, movedFiles](const QString &path, TaskState &running) -> HandlerResult {
         Q_UNUSED(path)
-        qInfo() << "[MoveFileListHandler] Processing file moves for" << movedFiles.size() << "entries";
+        qCInfo(logIndex) << "[MoveFileListHandler] Processing file moves for" << movedFiles.size() << "entries";
         HandlerResult result { false, false, false };
 
         QString indexDir = context.profile().indexDirectory();
@@ -1372,10 +1373,10 @@ TaskHandler TaskHandlers::MoveFileListHandler(const IndexContext &context, const
                 try {
                     if (reader) {
                         reader->close();
-                        qDebug() << "[MoveFileListHandler] Index reader closed successfully";
+                        qCDebug(logIndex) << "[MoveFileListHandler] Index reader closed successfully";
                     }
                 } catch (...) {
-                    qWarning() << "[MoveFileListHandler] Exception occurred while closing index reader";
+                    qCWarning(logIndex) << "[MoveFileListHandler] Exception occurred while closing index reader";
                 }
             });
 
@@ -1390,18 +1391,18 @@ TaskHandler TaskHandlers::MoveFileListHandler(const IndexContext &context, const
                 try {
                     if (writer) {
                         writer->close();
-                        qDebug() << "[MoveFileListHandler] Index writer closed successfully";
+                        qCDebug(logIndex) << "[MoveFileListHandler] Index writer closed successfully";
                     }
                 } catch (...) {
-                    qWarning() << "[MoveFileListHandler] Exception occurred while closing index writer";
+                    qCWarning(logIndex) << "[MoveFileListHandler] Exception occurred while closing index writer";
                 }
             });
 
-            qDebug() << "[MoveFileListHandler] Index reader and writer initialized for directory:" << indexDir;
+            qCDebug(logIndex) << "[MoveFileListHandler] Index reader and writer initialized for directory:" << indexDir;
 
             ProgressReporter reporter(writer);
             reporter.setTotal(movedFiles.size());
-            qInfo() << "[MoveFileListHandler] Starting file move processing, total moves:" << movedFiles.size();
+            qCInfo(logIndex) << "[MoveFileListHandler] Starting file move processing, total moves:" << movedFiles.size();
 
             SearcherPtr searcher = newLucene<IndexSearcher>(reader);
 
@@ -1416,7 +1417,7 @@ TaskHandler TaskHandlers::MoveFileListHandler(const IndexContext &context, const
             // Process each move operation
             for (auto it = movedFiles.constBegin(); it != movedFiles.constEnd(); ++it) {
                 if (!running.isRunning()) {
-                    qInfo() << "[MoveFileListHandler] File move processing was interrupted by user request";
+                    qCInfo(logIndex) << "[MoveFileListHandler] File move processing was interrupted by user request";
                     result.interrupted = true;
                     break;
                 }
@@ -1459,21 +1460,21 @@ TaskHandler TaskHandlers::MoveFileListHandler(const IndexContext &context, const
             }
 
             if (!running.isRunning()) {
-                qWarning() << "[MoveFileListHandler] File move task was interrupted by user request";
+                qCWarning(logIndex) << "[MoveFileListHandler] File move task was interrupted by user request";
                 result.interrupted = true;
             }
 
             // ProgressReporter的析构函数会处理最后的commit
             result.success = true;
             result.indexChanged = reporter.indexChanged();
-            qDebug() << "[MoveFileListHandler] File move processing completed successfully - file moves:" << fileMoves
+            qCDebug(logIndex) << "[MoveFileListHandler] File move processing completed successfully - file moves:" << fileMoves
                       << "directory moves:" << directoryMoves << "failed moves:" << failedMoves;
             return result;
         } catch (const LuceneException &e) {
-            qCritical() << "[MoveFileListHandler] File move processing failed with Lucene exception:"
+            qCCritical(logIndex) << "[MoveFileListHandler] File move processing failed with Lucene exception:"
                          << QString::fromStdWString(e.getError());
         } catch (const std::exception &e) {
-            qCritical() << "[MoveFileListHandler] File move processing failed with exception:" << e.what();
+            qCCritical(logIndex) << "[MoveFileListHandler] File move processing failed with exception:" << e.what();
         }
 
         return result;

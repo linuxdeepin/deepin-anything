@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QDBusConnection>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_USE_NAMESPACE
 using namespace Lucene;
@@ -30,7 +31,7 @@ void TextIndexDBusPrivate::initialize()
     // This must be done before any incremental task can complete and clear the Dirty state
     const IndexUtility::IndexState state = runtime->stateStore().getIndexState();
     if (state != IndexUtility::IndexState::Clean) {
-        qInfo() << "TextIndexDBus: Dirty state detected at startup, setting recovery pending flag";
+        qCInfo(logIndex) << "TextIndexDBus: Dirty state detected at startup, setting recovery pending flag";
         runtime->taskManager()->setRecoveryPending(true);
     }
 }
@@ -76,19 +77,19 @@ void TextIndexDBusPrivate::initConnect()
                      });
     QObject::connect(IndexUtility::AnythingConfigWatcher::instance(), &IndexUtility::AnythingConfigWatcher::rebuildRequired,
                      q, [this](const QString &reason) {
-                         qInfo() << "TextIndexDBus: ANYTHING config changed, marking rebuild required. reason:" << reason;
+                         qCInfo(logIndex) << "TextIndexDBus: ANYTHING config changed, marking rebuild required. reason:" << reason;
                          runtime->stateStore().setNeedsRebuild(true);
                      });
     QObject::connect(IndexUtility::DlnfsConfigWatcher::instance(), &IndexUtility::DlnfsConfigWatcher::rebuildRequired,
                      q, [this](const QString &reason) {
-                         qInfo() << "TextIndexDBus: DLNFS config changed, marking rebuild required. reason:" << reason;
+                         qCInfo(logIndex) << "TextIndexDBus: DLNFS config changed, marking rebuild required. reason:" << reason;
                          runtime->stateStore().setNeedsRebuild(true);
                      });
 }
 
 void TextIndexDBusPrivate::handleMonitoring(bool start)
 {
-    qInfo() << "TextIndexDBus: FS event monitoring state changed to:" << start;
+    qCInfo(logIndex) << "TextIndexDBus: FS event monitoring state changed to:" << start;
     if (!start) {
         runtime->fsEventController()->stopFSMonitoring();
         return;
@@ -113,13 +114,13 @@ void TextIndexDBusPrivate::handleSilentStart()
         }
 
         if (!canSilentlyRefreshIndex(pathsToProcess.first())) {
-            qWarning() << "TextIndexDBus: Unable to refresh index, task already running for:" << pathsToProcess.first();
+            qCWarning(logIndex) << "TextIndexDBus: Unable to refresh index, task already running for:" << pathsToProcess.first();
             return;
         }
 
         // 1. 首先检查索引数据库是否存在
         if (!q->IndexDatabaseExists()) {
-            qInfo() << "TextIndexDBus: Index database does not exist, starting create task for:" << pathsToProcess;
+            qCInfo(logIndex) << "TextIndexDBus: Index database does not exist, starting create task for:" << pathsToProcess;
             runtime->taskManager()->startTask(IndexTask::Type::Create, pathsToProcess);
             return;
         }
@@ -131,13 +132,13 @@ void TextIndexDBusPrivate::handleSilentStart()
 
         // 如果配置变化，立即清除标记（因为即将开始更新）
         if (needsRebuild) {
-            qInfo() << "TextIndexDBus: Config changed, clearing needsRebuild flag";
+            qCInfo(logIndex) << "TextIndexDBus: Config changed, clearing needsRebuild flag";
             runtime->stateStore().setNeedsRebuild(false);
         }
 
         // 只要任一条件为真，就启动 Update
         if (needsRebuild || needsRecovery) {
-            qInfo() << "TextIndexDBus: Starting update task - needsRebuild:" << needsRebuild
+            qCInfo(logIndex) << "TextIndexDBus: Starting update task - needsRebuild:" << needsRebuild
                      << "needsRecovery:" << needsRecovery << "for:" << pathsToProcess;
             // 内部恢复（Dirty/needsRebuild）静默更新：跳过全库清理，见 UpdateIndexHandler 注释
             runtime->taskManager()->startTask(IndexTask::Type::Update, pathsToProcess,
@@ -146,7 +147,7 @@ void TextIndexDBusPrivate::handleSilentStart()
         }
 
         // 3. Clean 状态且无需重建，跳过更新
-        qInfo() << "TextIndexDBus: Clean state and no config changes, skipping global update";
+        qCInfo(logIndex) << "TextIndexDBus: Clean state and no config changes, skipping global update";
     });
 }
 
@@ -186,7 +187,7 @@ void TextIndexDBus::cleanup()
             || d->runtime->taskManager()->hasQueuedTasks();
 
     if (hasUnfinishedWork) {
-        qWarning() << "TextIndexDBus: Service cleanup with unfinished indexing work, marking state as dirty";
+        qCWarning(logIndex) << "TextIndexDBus: Service cleanup with unfinished indexing work, marking state as dirty";
         d->runtime->stateStore().setIndexState(IndexUtility::IndexState::Dirty);
     }
 
@@ -238,7 +239,7 @@ bool TextIndexDBus::IndexDatabaseExists()
 
     // Then check if the version is compatible
     if (!d->runtime->stateStore().isCompatibleVersion()) {
-        qWarning() << "TextIndexDBus: Index database exists but version is incompatible."
+        qCWarning(logIndex) << "TextIndexDBus: Index database exists but version is incompatible."
                     << "Current version:" << d->runtime->profile().runtimeIndexVersion()
                     << "Stored version:" << d->runtime->stateStore().getIndexVersion()
                     << "Index considered invalid due to version mismatch";
@@ -246,7 +247,7 @@ bool TextIndexDBus::IndexDatabaseExists()
     }
 
     if (d->runtime->stateStore().getLastUpdateTime().isEmpty()) {
-        qWarning() << "TextIndexDBus: Last update time is empty, index may be corrupted";
+        qCWarning(logIndex) << "TextIndexDBus: Last update time is empty, index may be corrupted";
         return false;
     }
 
@@ -266,19 +267,19 @@ bool TextIndexDBus::ProcessFileChanges(const QStringList &createdFiles,
 
     // 处理删除的文件（优先处理，因为这些文件可能已经不存在）
     if (!deletedFiles.isEmpty()) {
-        qInfo() << "TextIndexDBus: Processing" << deletedFiles.size() << "deleted files";
+        qCInfo(logIndex) << "TextIndexDBus: Processing" << deletedFiles.size() << "deleted files";
         tasksQueued = d->runtime->taskManager()->startFileListTask(IndexTask::Type::RemoveFileList, deletedFiles) || tasksQueued;
     }
 
     // 处理新增的文件
     if (!createdFiles.isEmpty()) {
-        qInfo() << "TextIndexDBus: Processing" << createdFiles.size() << "created files";
+        qCInfo(logIndex) << "TextIndexDBus: Processing" << createdFiles.size() << "created files";
         tasksQueued = d->runtime->taskManager()->startFileListTask(IndexTask::Type::CreateFileList, createdFiles) || tasksQueued;
     }
 
     // 处理修改的文件
     if (!modifiedFiles.isEmpty()) {
-        qInfo() << "TextIndexDBus: Processing" << modifiedFiles.size() << "modified files";
+        qCInfo(logIndex) << "TextIndexDBus: Processing" << modifiedFiles.size() << "modified files";
         tasksQueued = d->runtime->taskManager()->startFileListTask(IndexTask::Type::UpdateFileList, modifiedFiles) || tasksQueued;
     }
 
@@ -288,11 +289,11 @@ bool TextIndexDBus::ProcessFileChanges(const QStringList &createdFiles,
 bool TextIndexDBus::ProcessFileMoves(const QHash<QString, QString> &movedFiles)
 {
     if (movedFiles.isEmpty()) {
-        qDebug() << "TextIndexDBus: No file moves to process";
+        qCDebug(logIndex) << "TextIndexDBus: No file moves to process";
         return false;
     }
 
-    qInfo() << "TextIndexDBus: Processing" << movedFiles.size() << "moved files";
+    qCInfo(logIndex) << "TextIndexDBus: Processing" << movedFiles.size() << "moved files";
 
     // 启动文件移动任务
     bool taskQueued = d->runtime->taskManager()->startFileMoveTask(movedFiles);
@@ -319,7 +320,7 @@ QVariantMap TextIndexDBus::GetIndexStatus()
 bool TextIndexDBus::ForceUpdateIndex(const QStringList &paths, const QVariantMap &options)
 {
     const bool manual = options.value("manual", true).toBool();
-    qInfo() << "TextIndexDBus: Force update index requested for" << paths.size() << "paths"
+    qCInfo(logIndex) << "TextIndexDBus: Force update index requested for" << paths.size() << "paths"
              << "manual:" << manual;
 
     bool exists = IndexDatabaseExists();
@@ -334,7 +335,7 @@ bool TextIndexDBus::ForceUpdateIndex(const QStringList &paths, const QVariantMap
 void TextIndexDBusPrivate::initializeSupportedExtensions()
 {
     m_currentSupportedExtensions = TextIndexConfig::instance().supportedTextFileExtensions();
-    qInfo() << "TextIndexDBus: Initialized supported file extensions (" << m_currentSupportedExtensions.size() << "):"
+    qCInfo(logIndex) << "TextIndexDBus: Initialized supported file extensions (" << m_currentSupportedExtensions.size() << "):"
              << m_currentSupportedExtensions;
 }
 
@@ -348,7 +349,7 @@ void TextIndexDBusPrivate::handleConfigChanged()
 
     // Check if supported file extensions have changed (order-insensitive)
     if (currentExtensionsSet != newExtensionsSet) {
-        qInfo() << "TextIndexDBus: Supported file extensions changed from" << m_currentSupportedExtensions.size()
+        qCInfo(logIndex) << "TextIndexDBus: Supported file extensions changed from" << m_currentSupportedExtensions.size()
                  << "to" << newSupportedExtensions.size() << "extensions";
 
         // Update stored extensions
@@ -366,12 +367,12 @@ void TextIndexDBusPrivate::handleConfigChanged()
 
         // Only start update task if index database exists
         if (q->IndexDatabaseExists()) {
-            qInfo() << "TextIndexDBus: Starting index update task due to supported file extensions change for paths:" << pathsToProcess;
+            qCInfo(logIndex) << "TextIndexDBus: Starting index update task due to supported file extensions change for paths:" << pathsToProcess;
             // 内部配置变更更新：跳过全库清理，见 UpdateIndexHandler 注释
             runtime->taskManager()->startTask(IndexTask::Type::Update, pathsToProcess,
                                               IndexTask::Grade::None, false, true);
         } else {
-            qWarning() << "TextIndexDBus: Cannot start index update task, index database does not exist";
+            qCWarning(logIndex) << "TextIndexDBus: Cannot start index update task, index database does not exist";
         }
     }
 }

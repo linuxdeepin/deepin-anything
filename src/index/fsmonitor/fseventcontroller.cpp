@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <memory>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_BEGIN_NAMESPACE
 
@@ -120,7 +121,7 @@ void FSEventController::setupFSEventCollector()
             return;
         }
 
-        qInfo() << "FSEventController: requesting events recovery update";
+        qCInfo(logIndex) << "FSEventController: requesting events recovery update";
         emit requestEventsRecovery();
     });
 
@@ -130,7 +131,7 @@ void FSEventController::setupFSEventCollector()
     // Monitoring start timer - only responsible for starting monitoring
     connect(m_monitoringStartTimer, &QTimer::timeout, this, [this]() {
         if (!m_enabled) {
-            qWarning() << "Cannot start monitor, enabled state has been changed";
+            qCWarning(logIndex) << "Cannot start monitor, enabled state has been changed";
             return;
         }
         emit monitoring(true);
@@ -139,7 +140,7 @@ void FSEventController::setupFSEventCollector()
     // Silent start timer - only responsible for requesting silent start
     connect(m_silentStartTimer, &QTimer::timeout, this, [this]() {
         if (!m_enabled) {
-            qWarning() << "Cannot trigger silent start, enabled state has been changed";
+            qCWarning(logIndex) << "Cannot trigger silent start, enabled state has been changed";
             return;
         }
         emit requestSilentStart();
@@ -147,7 +148,7 @@ void FSEventController::setupFSEventCollector()
 
     connect(m_stopTimer, &QTimer::timeout, this, [this]() {
         if (m_enabled) {
-            qWarning() << "Cannot stop monitor, enabled state has been changed";
+            qCWarning(logIndex) << "Cannot stop monitor, enabled state has been changed";
             return;
         }
         emit monitoring(false);
@@ -163,7 +164,7 @@ void FSEventController::setEnabled(bool enabled)
 {
     m_enabled = enabled;
 
-    qInfo() << "FSEventController: Enabled state changed to:" << m_enabled;
+    qCInfo(logIndex) << "FSEventController: Enabled state changed to:" << m_enabled;
     if (m_enabled) {
         m_stopTimer->stop();
 
@@ -199,25 +200,25 @@ void FSEventController::setEnabledNow(bool enabled)
 void FSEventController::startFSMonitoring()
 {
     if (!m_fsEventCollector) {
-        qWarning() << "FSEventController: Cannot start monitoring, FSEventCollector not initialized";
+        qCWarning(logIndex) << "FSEventController: Cannot start monitoring, FSEventCollector not initialized";
         return;
     }
 
     if (m_fsEventCollector->isActive()) {
-        qInfo() << "FSEventController: FS monitoring already active";
+        qCInfo(logIndex) << "FSEventController: FS monitoring already active";
         return;
     }
 
     // Initialize with default indexed directories
     QStringList indexedDirs = DFMSEARCH::Global::defaultIndexedDirectory();
     if (indexedDirs.isEmpty()) {
-        qWarning() << "FSEventController: No default indexed directories found";
+        qCWarning(logIndex) << "FSEventController: No default indexed directories found";
         return;
     }
 
     bool success = m_fsEventCollector->initialize(indexedDirs);
     if (!success) {
-        qWarning() << "FSEventController: Failed to initialize FSEventCollector";
+        qCWarning(logIndex) << "FSEventController: Failed to initialize FSEventCollector";
         return;
     }
 
@@ -227,11 +228,11 @@ void FSEventController::startFSMonitoring()
     // Start the collector
     success = m_fsEventCollector->start();
     if (!success) {
-        qWarning() << "FSEventController: Failed to start FSEventCollector";
+        qCWarning(logIndex) << "FSEventController: Failed to start FSEventCollector";
         return;
     }
 
-    qInfo() << "FSEventController: FS monitoring started successfully with" << indexedDirs.size() << "directories";
+    qCInfo(logIndex) << "FSEventController: FS monitoring started successfully with" << indexedDirs.size() << "directories";
 }
 
 void FSEventController::stopFSMonitoring()
@@ -245,7 +246,7 @@ void FSEventController::stopFSMonitoring()
     // Clear any collected events
     clearCollections();
 
-    qInfo() << "FSEventController: FS monitoring stopped";
+    qCInfo(logIndex) << "FSEventController: FS monitoring stopped";
 }
 
 void FSEventController::setSilentlyRefreshStarted(bool flag)
@@ -264,7 +265,7 @@ void FSEventController::onFilesCreated(const QStringList &paths)
         return;
     }
 
-    qDebug() << "FSEventController: Files created event -" << paths.size() << "items";
+    qCDebug(logIndex) << "FSEventController: Files created event -" << paths.size() << "items";
     m_collectedCreatedFiles.append(paths);
 }
 
@@ -274,7 +275,7 @@ void FSEventController::onFilesDeleted(const QStringList &paths)
         return;
     }
 
-    qDebug() << "FSEventController: Files deleted event -" << paths.size() << "items";
+    qCDebug(logIndex) << "FSEventController: Files deleted event -" << paths.size() << "items";
     m_collectedDeletedFiles.append(paths);
 }
 
@@ -284,7 +285,7 @@ void FSEventController::onFilesModified(const QStringList &paths)
         return;
     }
 
-    qDebug() << "FSEventController: Files modified event -" << paths.size() << "items";
+    qCDebug(logIndex) << "FSEventController: Files modified event -" << paths.size() << "items";
     m_collectedModifiedFiles.append(paths);
 }
 
@@ -294,7 +295,7 @@ void FSEventController::onFilesMoved(const QHash<QString, QString> &movedPaths)
         return;
     }
 
-    qDebug() << "FSEventController: Files moved event -" << movedPaths.size() << "items";
+    qCDebug(logIndex) << "FSEventController: Files moved event -" << movedPaths.size() << "items";
 
     // Merge the moved paths into our collection
     for (auto it = movedPaths.constBegin(); it != movedPaths.constEnd(); ++it) {
@@ -314,9 +315,9 @@ void FSEventController::onFlushFinished()
         return;
     }
 
-    qDebug() << "FSEventController: Flush finished, processing events";
+    qCDebug(logIndex) << "FSEventController: Flush finished, processing events";
 
-    qDebug() << "FSEventController: Processing file changes - Created:" << m_collectedCreatedFiles.size()
+    qCDebug(logIndex) << "FSEventController: Processing file changes - Created:" << m_collectedCreatedFiles.size()
               << "Modified:" << m_collectedModifiedFiles.size()
               << "Deleted:" << m_collectedDeletedFiles.size()
               << "Moved:" << m_collectedMovedFiles.size();
@@ -348,7 +349,7 @@ void FSEventController::onEventsLost()
         return;
     }
 
-    qWarning() << "FSEventController: filesystem events lost, scheduling recovery update";
+    qCWarning(logIndex) << "FSEventController: filesystem events lost, scheduling recovery update";
     m_recoveryTimer->start();
 }
 
@@ -360,7 +361,7 @@ void FSEventController::onConfigChanged()
     // Update event collection interval for FSEventCollector
     // Skip if profile uses a custom interval (runtime policy)
     if (m_profile.runtimePolicy().eventCollectionWindowMs <= 0 && newIntervalSecs != m_collectorIntervalSecs) {
-        qInfo() << "FSEventController: Collection interval changed from"
+        qCInfo(logIndex) << "FSEventController: Collection interval changed from"
                  << m_collectorIntervalSecs << "to" << newIntervalSecs << "seconds";
 
         m_collectorIntervalSecs = newIntervalSecs;
@@ -368,7 +369,7 @@ void FSEventController::onConfigChanged()
         // Update the collector's interval if it exists
         if (m_fsEventCollector) {
             m_fsEventCollector->setCollectionInterval(m_collectorIntervalSecs);
-            qInfo() << "FSEventController: Updated FSEventCollector collection interval to"
+            qCInfo(logIndex) << "FSEventController: Updated FSEventCollector collection interval to"
                      << m_collectorIntervalSecs << "seconds";
         }
     }
@@ -377,7 +378,7 @@ void FSEventController::onConfigChanged()
     // Skip if profile uses a custom recovery delay (runtime policy)
     if (m_profile.runtimePolicy().recoveryUpdateDelayMs <= 0
         && newSilentDelaySecs * 1000 != m_silentStartDelayMs) {
-        qInfo() << "FSEventController: Silent start delay changed from"
+        qCInfo(logIndex) << "FSEventController: Silent start delay changed from"
                  << m_silentStartDelayMs << "to" << newSilentDelaySecs * 1000 << "ms";
         m_silentStartDelayMs = newSilentDelaySecs * 1000;
     }

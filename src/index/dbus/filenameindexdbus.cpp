@@ -15,6 +15,7 @@
 
 #include <fcntl.h>
 #include <unistd.h>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_USE_NAMESPACE
 
@@ -69,7 +70,7 @@ void FileNameIndexDBusPrivate::initialize()
     const QString indexDir = runtime->profile().indexDirectory();
     const QString sentinelPath = sentinelFilePath(indexDir);
     if (!sentinelPath.isEmpty() && QFile::exists(sentinelPath)) {
-        qWarning() << "FileNameIndexDBus: Sentinel file found, previous exit was abnormal, marking state as dirty";
+        qCWarning(logIndex) << "FileNameIndexDBus: Sentinel file found, previous exit was abnormal, marking state as dirty";
         runtime->stateStore().setIndexState(IndexUtility::IndexState::Dirty);
     }
 
@@ -83,7 +84,7 @@ void FileNameIndexDBusPrivate::initialize()
         if (fd >= 0) {
             ::close(fd);
         } else {
-            qWarning() << "FileNameIndexDBus: Failed to create sentinel file:" << sentinelPath;
+            qCWarning(logIndex) << "FileNameIndexDBus: Failed to create sentinel file:" << sentinelPath;
         }
     }
 
@@ -91,7 +92,7 @@ void FileNameIndexDBusPrivate::initialize()
     // This must be done before any incremental task can complete and clear the Dirty state
     const IndexUtility::IndexState state = runtime->stateStore().getIndexState();
     if (state != IndexUtility::IndexState::Clean) {
-        qInfo() << "FileNameIndexDBus: Dirty state detected at startup, setting recovery pending flag";
+        qCInfo(logIndex) << "FileNameIndexDBus: Dirty state detected at startup, setting recovery pending flag";
         runtime->taskManager()->setRecoveryPending(true);
     }
 }
@@ -133,17 +134,17 @@ void FileNameIndexDBusPrivate::initConnect()
                      q, [this]() {
                          const QStringList pathsToProcess = defaultPathsToProcess();
                          if (pathsToProcess.isEmpty()) {
-                             qWarning() << "FileNameIndexDBus: No configured paths available for events recovery";
+                             qCWarning(logIndex) << "FileNameIndexDBus: No configured paths available for events recovery";
                              return;
                          }
 
                          if (!q->IndexDatabaseExists()) {
-                             qInfo() << "FileNameIndexDBus: Index database does not exist, starting create task for events recovery:" << pathsToProcess;
+                             qCInfo(logIndex) << "FileNameIndexDBus: Index database does not exist, starting create task for events recovery:" << pathsToProcess;
                              runtime->taskManager()->startTask(IndexTask::Type::Create, pathsToProcess);
                              return;
                          }
 
-                         qInfo() << "FileNameIndexDBus: Starting update task for events recovery:" << pathsToProcess;
+                         qCInfo(logIndex) << "FileNameIndexDBus: Starting update task for events recovery:" << pathsToProcess;
                          // 内部恢复：跳过全库清理（cleanupIndexs），见 UpdateIndexHandler 注释
                          runtime->taskManager()->startTask(IndexTask::Type::Update, pathsToProcess,
                                                            IndexTask::Grade::None, false, true);
@@ -151,19 +152,19 @@ void FileNameIndexDBusPrivate::initConnect()
 
     QObject::connect(IndexUtility::AnythingConfigWatcher::instance(), &IndexUtility::AnythingConfigWatcher::rebuildRequired,
                      q, [this](const QString &reason) {
-                         qInfo() << "FileNameIndexDBus: ANYTHING config changed, marking rebuild required. reason:" << reason;
+                         qCInfo(logIndex) << "FileNameIndexDBus: ANYTHING config changed, marking rebuild required. reason:" << reason;
                          runtime->stateStore().setNeedsRebuild(true);
                      });
     QObject::connect(IndexUtility::DlnfsConfigWatcher::instance(), &IndexUtility::DlnfsConfigWatcher::rebuildRequired,
                      q, [this](const QString &reason) {
-                         qInfo() << "FileNameIndexDBus: DLNFS config changed, marking rebuild required. reason:" << reason;
+                         qCInfo(logIndex) << "FileNameIndexDBus: DLNFS config changed, marking rebuild required. reason:" << reason;
                          runtime->stateStore().setNeedsRebuild(true);
                      });
 }
 
 void FileNameIndexDBusPrivate::handleMonitoring(bool start)
 {
-    qInfo() << "FileNameIndexDBus: FS event monitoring state changed to:" << start;
+    qCInfo(logIndex) << "FileNameIndexDBus: FS event monitoring state changed to:" << start;
     if (!start) {
         runtime->fsEventController()->stopFSMonitoring();
         return;
@@ -178,17 +179,17 @@ void FileNameIndexDBusPrivate::handleSilentStart()
     std::call_once(flag, [this]() {
         const QStringList pathsToProcess = defaultPathsToProcess();
         if (pathsToProcess.isEmpty()) {
-            qWarning() << "FileNameIndexDBus: No configured paths available for silent refresh";
+            qCWarning(logIndex) << "FileNameIndexDBus: No configured paths available for silent refresh";
             return;
         }
 
         if (!canSilentlyRefreshIndex(pathsToProcess.first())) {
-            qWarning() << "FileNameIndexDBus: Unable to refresh index, task already running for:" << pathsToProcess.first();
+            qCWarning(logIndex) << "FileNameIndexDBus: Unable to refresh index, task already running for:" << pathsToProcess.first();
             return;
         }
 
         if (!q->IndexDatabaseExists()) {
-            qInfo() << "FileNameIndexDBus: Index database does not exist, starting create task for:" << pathsToProcess;
+            qCInfo(logIndex) << "FileNameIndexDBus: Index database does not exist, starting create task for:" << pathsToProcess;
             runtime->taskManager()->startTask(IndexTask::Type::Create, pathsToProcess);
             return;
         }
@@ -198,12 +199,12 @@ void FileNameIndexDBusPrivate::handleSilentStart()
         const bool needsRebuild = runtime->stateStore().needsRebuild();
 
         if (needsRebuild) {
-            qInfo() << "FileNameIndexDBus: Config changed, clearing needsRebuild flag";
+            qCInfo(logIndex) << "FileNameIndexDBus: Config changed, clearing needsRebuild flag";
             runtime->stateStore().setNeedsRebuild(false);
         }
 
         if (needsRebuild || needsRecovery) {
-            qInfo() << "FileNameIndexDBus: Starting update task - needsRebuild:" << needsRebuild
+            qCInfo(logIndex) << "FileNameIndexDBus: Starting update task - needsRebuild:" << needsRebuild
                      << "needsRecovery:" << needsRecovery << "for:" << pathsToProcess;
             // 内部恢复（Dirty/needsRebuild）静默更新：跳过全库清理，见 UpdateIndexHandler 注释
             runtime->taskManager()->startTask(IndexTask::Type::Update, pathsToProcess,
@@ -211,7 +212,7 @@ void FileNameIndexDBusPrivate::handleSilentStart()
             return;
         }
 
-        qInfo() << "FileNameIndexDBus: Clean state and no config changes, skipping global update";
+        qCInfo(logIndex) << "FileNameIndexDBus: Clean state and no config changes, skipping global update";
     });
 }
 
@@ -256,7 +257,7 @@ void FileNameIndexDBus::cleanup()
     const bool hasUnfinishedWork = d->runtime->taskManager()->hasRunningTask()
             || d->runtime->taskManager()->hasQueuedTasks();
     if (!flushed && hasUnfinishedWork) {
-        qWarning() << "FileNameIndexDBus: Service cleanup with unfinished indexing work, marking state as dirty";
+        qCWarning(logIndex) << "FileNameIndexDBus: Service cleanup with unfinished indexing work, marking state as dirty";
         d->runtime->stateStore().setIndexState(IndexUtility::IndexState::Dirty);
     }
 
@@ -267,7 +268,7 @@ void FileNameIndexDBus::cleanup()
     const QString indexDir = d->runtime->profile().indexDirectory();
     const QString sentinelPath = sentinelFilePath(indexDir);
     if (!sentinelPath.isEmpty() && QFile::exists(sentinelPath) && !QFile::remove(sentinelPath)) {
-        qWarning() << "FileNameIndexDBus: Failed to remove sentinel file:" << sentinelPath;
+        qCWarning(logIndex) << "FileNameIndexDBus: Failed to remove sentinel file:" << sentinelPath;
     }
 }
 
@@ -323,14 +324,14 @@ bool FileNameIndexDBus::IndexDatabaseExists()
     }
 
     if (!d->runtime->stateStore().isCompatibleVersion()) {
-        qWarning() << "FileNameIndexDBus: Index database exists but version is incompatible."
+        qCWarning(logIndex) << "FileNameIndexDBus: Index database exists but version is incompatible."
                     << "Current version:" << d->runtime->profile().runtimeIndexVersion()
                     << "Stored version:" << d->runtime->stateStore().getIndexVersion();
         return false;
     }
 
     if (d->runtime->stateStore().getLastUpdateTime().isEmpty()) {
-        qWarning() << "FileNameIndexDBus: Last update time is empty, index may be corrupted";
+        qCWarning(logIndex) << "FileNameIndexDBus: Last update time is empty, index may be corrupted";
         return false;
     }
 
@@ -349,17 +350,17 @@ bool FileNameIndexDBus::ProcessFileChanges(const QStringList &createdFiles,
     bool tasksQueued = false;
 
     if (!deletedFiles.isEmpty()) {
-        qInfo() << "FileNameIndexDBus: Processing" << deletedFiles.size() << "deleted files";
+        qCInfo(logIndex) << "FileNameIndexDBus: Processing" << deletedFiles.size() << "deleted files";
         tasksQueued = d->runtime->taskManager()->startFileListTask(IndexTask::Type::RemoveFileList, deletedFiles) || tasksQueued;
     }
 
     if (!createdFiles.isEmpty()) {
-        qInfo() << "FileNameIndexDBus: Processing" << createdFiles.size() << "created files";
+        qCInfo(logIndex) << "FileNameIndexDBus: Processing" << createdFiles.size() << "created files";
         tasksQueued = d->runtime->taskManager()->startFileListTask(IndexTask::Type::CreateFileList, createdFiles) || tasksQueued;
     }
 
     if (!modifiedFiles.isEmpty()) {
-        qInfo() << "FileNameIndexDBus: Processing" << modifiedFiles.size() << "modified files";
+        qCInfo(logIndex) << "FileNameIndexDBus: Processing" << modifiedFiles.size() << "modified files";
         tasksQueued = d->runtime->taskManager()->startFileListTask(IndexTask::Type::UpdateFileList, modifiedFiles) || tasksQueued;
     }
 
@@ -369,11 +370,11 @@ bool FileNameIndexDBus::ProcessFileChanges(const QStringList &createdFiles,
 bool FileNameIndexDBus::ProcessFileMoves(const QHash<QString, QString> &movedFiles)
 {
     if (movedFiles.isEmpty()) {
-        qDebug() << "FileNameIndexDBus: No file moves to process";
+        qCDebug(logIndex) << "FileNameIndexDBus: No file moves to process";
         return false;
     }
 
-    qInfo() << "FileNameIndexDBus: Processing" << movedFiles.size() << "moved files";
+    qCInfo(logIndex) << "FileNameIndexDBus: Processing" << movedFiles.size() << "moved files";
     return d->runtime->taskManager()->startFileMoveTask(movedFiles);
 }
 
@@ -396,7 +397,7 @@ QVariantMap FileNameIndexDBus::GetIndexStatus()
 bool FileNameIndexDBus::ForceUpdateIndex(const QStringList &paths, const QVariantMap &options)
 {
     const bool manual = options.value("manual", true).toBool();
-    qInfo() << "FileNameIndexDBus: Force update index requested for" << paths.size() << "paths"
+    qCInfo(logIndex) << "FileNameIndexDBus: Force update index requested for" << paths.size() << "paths"
              << "manual:" << manual;
 
     bool exists = IndexDatabaseExists();
