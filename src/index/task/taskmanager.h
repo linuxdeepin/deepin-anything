@@ -32,9 +32,6 @@ struct TaskQueueItem
     QStringList remainingFiles;   // 暂停任务的剩余文件列表
     QHash<QString, QString> movedFiles;   // 仅在移动任务中使用 (fromPath -> toPath)
     bool forceBypass { false };   // 手动绕过环境门槛
-    // 内部恢复类 Update 跳过 cleanupIndexs（见 UpdateIndexHandler 注释）；
-    // 用户经 DBus 触发的更新保持 false。
-    bool skipStaleCleanup { false };
 };
 
 class TaskManager : public QObject
@@ -46,8 +43,7 @@ public:
     ~TaskManager();
 
     bool startTask(IndexTask::Type type, const QStringList &pathList,
-                   IndexTask::Grade grade = IndexTask::Grade::None, bool forceBypass = false,
-                   bool skipStaleCleanup = false);
+                   IndexTask::Grade grade = IndexTask::Grade::None, bool forceBypass = false);
     bool startTask(IndexTask::Type type, const QString &path);
 
     bool startFileListTask(IndexTask::Type type, const QStringList &fileList);
@@ -105,7 +101,8 @@ private:
                     qint64 initialIncrementalPending = 0);
     bool tryEnqueueIfBlocked(IndexTask::Grade grade, bool forceBypass, const TaskQueueItem &item);
     void startQueuedTask(const TaskQueueItem &item);
-    TaskHandler getTaskHandler(IndexTask::Type type, bool skipStaleCleanup = false);
+    TaskHandler getTaskHandler(IndexTask::Type type,
+                               const QStringList &pathList = QStringList());
     bool isFullScanTask(IndexTask::Type type) const;
     bool enqueueCompensationTask(const QStringList &paths);
     QStringList applyDirectoryMovePlans(const QHash<QString, QString> &movedFiles);

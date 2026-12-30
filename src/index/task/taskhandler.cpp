@@ -306,28 +306,49 @@ DocumentPtr createFileDocument(const IndexContext &context, const QString &file,
     }
 }
 
-bool checkNeedUpdate(const IndexContext &context, const QString &file, const IndexReaderPtr &reader, bool *needAdd)
+FieldSelectorPtr createModifyTimeSelector(const IndexProfile &profile)
 {
+    Collection<String> fieldsToLoad = Collection<String>::newInstance();
+    fieldsToLoad.add(profile.modifyTimeField());
+    return newLucene<MapFieldSelector>(fieldsToLoad);
+}
+
+bool checkNeedUpdate(const IndexContext &context, const QString &file, const IndexReaderPtr &reader,
+                     const FieldSelectorPtr &mtimeSelector, bool *needAdd, int32_t *existingDocId,
+                     bool *fileExistsOut = nullptr)
+{
+    if (existingDocId)
+        *existingDocId = -1;
+    if (fileExistsOut)
+        *fileExistsOut = false;
     try {
-        SearcherPtr searcher = newLucene<IndexSearcher>(reader);
-        TermQueryPtr query = newLucene<TermQuery>(newLucene<Term>(context.profile().pathField(), file.toStdWString()));
-
-        Collection<String> fieldsToLoad = Collection<String>::newInstance();
-        fieldsToLoad.add(context.profile().pathField());
-        fieldsToLoad.add(context.profile().modifyTimeField());
-        FieldSelectorPtr fieldSelector = newLucene<MapFieldSelector>(fieldsToLoad);
-
-        TopDocsPtr topDocs = searcher->search(query, 1);
-        int32_t numTotalHits = topDocs->totalHits;
-        if (numTotalHits == 0) {
+        TermPtr pathTerm = newLucene<Term>(context.profile().pathField(), file.toStdWString());
+        TermDocsPtr termDocs = reader->termDocs(pathTerm);
+        int32_t docId = -1;
+        while (termDocs && termDocs->next()) {
+            const int32_t d = termDocs->doc();
+            if (!reader->isDeleted(d)) {
+                docId = d;
+                break;
+            }
+        }
+        if (docId < 0) {
             if (needAdd)
                 *needAdd = true;
             return true;
         }
+        if (existingDocId)
+            *existingDocId = docId;
 
-        DocumentPtr doc = searcher->doc(topDocs->scoreDocs[0]->doc, fieldSelector);
+        DocumentPtr doc = reader->document(docId, mtimeSelector);
+        if (!doc)
+            return false;
+
         QFileInfo fileInfo(file);
-        if (!fileInfo.exists()) {
+        const bool exists = fileInfo.exists();
+        if (fileExistsOut)
+            *fileExistsOut = exists;
+        if (!exists) {
             qCDebug(logIndex) << "[checkNeedUpdate] File no longer exists:" << file;
             return false;
         }
@@ -410,7 +431,10 @@ void processFile(const IndexContext &context, const QString &path, const PathExc
 void updateFile(const IndexContext &context, const QString &path, const PathExcludeMatcher &excludeMatcher,
                 const IndexReaderPtr &reader,
                 const IndexWriterPtr &writer, ProgressReporter *reporter,
-                const IndexContentMigrator *migrator = nullptr)
+                const IndexContentMigrator *migrator = nullptr,
+                const OpenBitSetPtr &seen = nullptr,
+                bool authoritativeTraversal = true,
+                const FieldSelectorPtr &mtimeSelector = nullptr)
 {
     try {
         if (!context.profile().isCandidateFile(path))
@@ -418,8 +442,32 @@ void updateFile(const IndexContext &context, const QString &path, const PathExcl
         if (shouldSkipExcludedFile(path, excludeMatcher))
             return;
 
+        FieldSelectorPtr selector = mtimeSelector;
+        if (!selector)
+            selector = createModifyTimeSelector(context.profile());
+
         bool needAdd = false;
-        if (checkNeedUpdate(context, path, reader, &needAdd)) {
+        int32_t existingDocId = -1;
+        bool fileExists = false;
+        const bool needsUpdate = checkNeedUpdate(context, path, reader, selector, &needAdd, &existingDocId, &fileExists);
+
+        if (seen && existingDocId >= 0) {
+            // 权威遍历（BFS）以 lstat 看到的条目为准，dangling symlink 等也要标记 seen；
+            // 非权威列表（DirectFileList）中的 ghost 路径不能保护对应旧文档。
+            if (authoritativeTraversal || fileExists)
+                seen->fastSet(existingDocId);
+        }
+
+        if (needsUpdate) {
+            if (needAdd && !authoritativeTraversal && !QFileInfo(path).exists()) {
+                // 非权威文件列表可能包含 filename 索引的 ghost 路径，禁止为其新建文档
+                qCDebug(logIndex) << "[updateFile] Skipping add for nonexistent path from non-authoritative provider:" << path;
+                if (reporter) {
+                    reporter->increment();
+                }
+                return;
+            }
+
             DocumentPtr doc = createFileDocument(context, path, migrator);
             if (!doc) {
                 qCWarning(logIndex) << "[updateFile] Failed to create document for:" << path;
@@ -480,133 +528,111 @@ void removeFile(const IndexContext &context, const QString &path, const IndexWri
     }
 }
 
-bool cleanupIndexs(const IndexContext &context, IndexReaderPtr reader, IndexWriterPtr writer, TaskState &running, ProgressReporter *reporter)
+bool isPathUnderAnyPrefix(const QString &path, const QStringList &prefixes)
 {
+    for (const QString &prefix : prefixes) {
+        if (path == prefix)
+            return true;
+        if (prefix == QLatin1String("/")) {
+            if (path.startsWith(QLatin1Char('/')))
+                return true;
+        } else if (path.startsWith(prefix + QLatin1Char('/'))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 扫描完成后，对未在本次遍历中出现（seen 未置位）的 live 文档逐条按原 cleanup 口径验证：
+// 文件不存在、不在 scope、非候选文件、命中黑名单目录才删除；不可确认的遍历前缀保护保留。
+int reconcileUnseenDocuments(const IndexContext &context, const IndexReaderPtr &reader,
+                             const IndexWriterPtr &writer, const OpenBitSetPtr &seen,
+                             const IndexProfile::ScopeChecker &scopeChecker,
+                             const PathExcludeMatcher &excludeMatcher,
+                             const QStringList &protectedPrefixes,
+                             TaskState &running, ProgressReporter *reporter)
+{
+    int removedCount = 0;
     try {
-        if (!reader || !writer) {
-            qCCritical(logIndex) << "[cleanupIndexs] Invalid reader or writer for index cleanup";
-            return false;
+        if (!reader || !writer || !seen) {
+            qCWarning(logIndex) << "[reconcileUnseenDocuments] Invalid reader/writer/seen set";
+            return 0;
         }
 
-        qCInfo(logIndex) << "[cleanupIndexs] Starting index cleanup - checking for deleted files";
-        SearcherPtr searcher = newLucene<IndexSearcher>(reader);
-        if (!searcher) {
-            qCCritical(logIndex) << "[cleanupIndexs] Failed to create searcher for index cleanup";
-            return false;
-        }
-
-        // Only load pathField to avoid reading large stored fields (e.g. contents)
         Collection<String> fieldsToLoad = Collection<String>::newInstance();
         fieldsToLoad.add(context.profile().pathField());
-        FieldSelectorPtr fieldSelector = newLucene<MapFieldSelector>(fieldsToLoad);
+        FieldSelectorPtr pathSelector = newLucene<MapFieldSelector>(fieldsToLoad);
 
-        // 获取所有文档
-        TermPtr allDocsTerm = newLucene<Term>(context.profile().pathField(), L"*");
-        WildcardQueryPtr allDocsQuery = newLucene<WildcardQuery>(allDocsTerm);
-        TopDocsPtr allDocs = searcher->search(allDocsQuery, reader->maxDoc());
-        if (!allDocs) {
-            qCCritical(logIndex) << "[cleanupIndexs] Search returned null result for index cleanup";
-            return false;
-        }
+        const int32_t maxDoc = reader->maxDoc();
+        for (int32_t docId = 0; docId < maxDoc; ++docId) {
+            if ((docId & 0xFFF) == 0 && (!running.isRunning() || running.isPauseRequested()))
+                break;
+            if (reader->isDeleted(docId))
+                continue;
+            if (seen->get(docId))
+                continue;
 
-        qCInfo(logIndex) << "[cleanupIndexs] Found" << allDocs->totalHits << "documents to check";
-
-        // Use static factory method to create configured blacklist matcher
-        PathExcludeMatcher excludeMatcher = createExcludeMatcherForProfile(context.profile());
-        qCDebug(logIndex) << "[cleanupIndexs] Initialized with" << excludeMatcher.patternCount()
-                  << "blacklist patterns";
-
-        int removedCount = 0;
-
-        // 检查每个文档对应的文件是否存在
-        for (int32_t i = 0; i < allDocs->totalHits && running.isRunning() && !running.isPauseRequested(); ++i) {
-            // Ensure scoreDocs[i] is not null before accessing ->doc
-            if (!allDocs->scoreDocs || !allDocs->scoreDocs[i]) {
-                qCWarning(logIndex) << "[cleanupIndexs] Null scoreDoc at index" << i << "during index cleanup";
-                return false;
+            DocumentPtr doc = reader->document(docId, pathSelector);
+            if (!doc) {
+                qCWarning(logIndex) << "[reconcileUnseenDocuments] Null document at docId:" << docId;
+                continue;
             }
-
-            DocumentPtr doc = searcher->doc(allDocs->scoreDocs[i]->doc, fieldSelector);
-            if (!doc) {   // Ensure document is valid
-                qCWarning(logIndex) << "[cleanupIndexs] Null document at index" << i << "during index cleanup";
-                return false;
-            }
-
             String pathValue = doc->get(context.profile().pathField());
             if (pathValue.empty()) {
-                qCWarning(logIndex) << "[cleanupIndexs] Document at index" << i << "has empty path during index cleanup";
-                return false;
+                qCWarning(logIndex) << "[reconcileUnseenDocuments] Empty path at docId:" << docId;
+                continue;
             }
 
             QString filePath = QString::fromStdWString(pathValue);
-
-            bool shouldDelete = false;
-
-            QFileInfo fileInfo(filePath);
-
-            //  Check existence first
-            if (!fileInfo.exists()) {
-                shouldDelete = true;
-            } else {
-                if (!context.profile().isPathInScope(filePath) || !context.profile().isCandidateFile(filePath)) {
-                    shouldDelete = true;
-                }
-
-                // Check blacklist (only for existing and supported files)
-                // Note: Blacklist rules target directories, so extract file's directory for matching
-                if (!shouldDelete) {
-                    const QString &fileDir = fileInfo.absolutePath();
-                    if (excludeMatcher.shouldExclude(fileDir)) {
-                        qCDebug(logIndex) << "[cleanupIndexs] Removing blacklisted file from index:" << filePath
-                                  << "(directory:" << fileDir << "matches blacklist)";
-                        shouldDelete = true;
-                    }
-                }
+            if (isPathUnderAnyPrefix(filePath, protectedPrefixes)) {
+                qCDebug(logIndex) << "[reconcileUnseenDocuments] Keeping doc under unverified prefix:" << filePath;
+                continue;
             }
 
-            //  Delete if necessary
-            if (shouldDelete) {
-                try {
-                    TermPtr term = newLucene<Term>(context.profile().pathField(), pathValue);   // Create Term only when needed
-                    if (term) {
-                        writer->deleteDocuments(term);
-                        removedCount++;
-                    }
-                } catch (const std::exception &e) {
-                    qCWarning(logIndex) << "[cleanupIndexs] Failed to delete document:" << filePath
-                                << "error:" << e.what();
-                    // 继续处理其他文档
-                } catch (...) {
-                    qCWarning(logIndex) << "[cleanupIndexs] Failed to delete document with unknown exception:" << filePath;
-                    // 继续处理其他文档
-                }
+            bool shouldDelete = false;
+            QFileInfo fileInfo(filePath);
+            if (!fileInfo.exists()) {
+                shouldDelete = true;
+            } else if (!scopeChecker || !scopeChecker(filePath)
+                       || !context.profile().isCandidateFile(filePath)) {
+                shouldDelete = true;
+            } else if (excludeMatcher.shouldExclude(fileInfo.absolutePath())) {
+                qCDebug(logIndex) << "[reconcileUnseenDocuments] Removing blacklisted file from index:" << filePath;
+                shouldDelete = true;
+            }
+
+            if (!shouldDelete)
+                continue;
+
+            try {
+                TermPtr term = newLucene<Term>(context.profile().pathField(), pathValue);
+                writer->deleteDocuments(term);
+                removedCount++;
+            } catch (const std::exception &e) {
+                qCWarning(logIndex) << "[reconcileUnseenDocuments] Failed to delete document:" << filePath
+                                    << "error:" << e.what();
+            } catch (...) {
+                qCWarning(logIndex) << "[reconcileUnseenDocuments] Failed to delete document with unknown exception:"
+                                    << filePath;
             }
         }
 
         if (removedCount > 0) {
-            qCInfo(logIndex) << "[cleanupIndexs] Index cleanup completed - removed" << removedCount << "deleted/unsupported/blacklisted files from index";
+            qCInfo(logIndex) << "[reconcileUnseenDocuments] Removed" << removedCount
+                             << "stale entries from index";
             if (reporter) {
                 reporter->markIndexChanged();
             }
-        } else {
-            qCInfo(logIndex) << "[cleanupIndexs] Index cleanup completed - no files needed removal";
         }
-
-        return true;
     } catch (const LuceneException &e) {
-        qCWarning(logIndex) << "[cleanupIndexs] Index cleanup failed with Lucene exception:"
-                    << QString::fromStdWString(e.getError());
-        // 继续执行，不要因为清理失败而中断整个更新过程
-        return false;
+        qCWarning(logIndex) << "[reconcileUnseenDocuments] Failed with Lucene exception:"
+                            << QString::fromStdWString(e.getError());
     } catch (const std::exception &e) {
-        qCWarning(logIndex) << "[cleanupIndexs] Index cleanup failed with exception:" << e.what();
-        // 继续执行，不要因为清理失败而中断整个更新过程
-        return false;
+        qCWarning(logIndex) << "[reconcileUnseenDocuments] Failed with exception:" << e.what();
     } catch (...) {
-        qCWarning(logIndex) << "[cleanupIndexs] Index cleanup failed with unknown exception";
-        // 继续执行，不要因为清理失败而中断整个更新过程
-        return false;
+        qCWarning(logIndex) << "[reconcileUnseenDocuments] Failed with unknown exception";
     }
+    return removedCount;
 }
 
 // 移除目录下所有文件的索引
@@ -958,93 +984,132 @@ TaskHandler TaskHandlers::CreateIndexHandler(const IndexContext &context)
     };
 }
 
-TaskHandler TaskHandlers::UpdateIndexHandler(const IndexContext &context, bool skipStaleCleanup)
+namespace {
+HandlerResult updateIndexReconcileImpl(const IndexContext &context, const QStringList &paths,
+                                       TaskState &running)
 {
-    return [context, skipStaleCleanup](const QString &path, TaskState &running) -> HandlerResult {
-        qCInfo(logIndex) << "[UpdateIndexHandler] Starting index update for path:" << path
-                 << "skipStaleCleanup:" << skipStaleCleanup;
-        HandlerResult result { false, false, false };
+    qCInfo(logIndex) << "[UpdateIndexHandler] Starting index update for" << paths.size() << "path(s)";
+    HandlerResult result { false, false, false };
 
-        QString indexDir = context.profile().indexDirectory();
+    const QString indexDir = context.profile().indexDirectory();
 
-        // 若存在 .old 残留（上次 Create 崩溃），从中复用内容，避免重新提取
-        IndexContentMigrator migrator;
-        if (IndexContentMigrator::hasResidue(indexDir)) {
-            migrator.prepare(indexDir, context.profile());
-        }
+    // 若存在 .old 残留（上次 Create 崩溃），从中复用内容，避免重新提取
+    IndexContentMigrator migrator;
+    if (IndexContentMigrator::hasResidue(indexDir)) {
+        migrator.prepare(indexDir, context.profile());
+    }
 
-        try {
-            IndexAccessor accessor(indexDir, context);
-            ProgressReporter reporter(accessor.writer);
+    try {
+        IndexAccessor accessor(indexDir, context);
+        ProgressReporter reporter(accessor.writer);
 
-            if (skipStaleCleanup) {
-                // 内部恢复类更新：删除条目由增量事件维护，跳过全库清理以避免
-                // 大索引下的分钟级清理开销。丢失窗口内被删文件的 ghost 条目
-                // 留待下一次用户手动更新（默认执行清理）。
-                qCInfo(logIndex) << "[UpdateIndexHandler] Skipping stale-entry cleanup (internal recovery update)";
-            } else if (!cleanupIndexs(context, accessor.reader, accessor.writer, running, &reporter)) {
-                qCCritical(logIndex) << "[UpdateIndexHandler] Index cleanup failed, aborting update";
-                result.success = false;
-                result.fatal = true;
-                return result;
-            } else if (running.isPauseRequested()) {
-                qCInfo(logIndex) << "[UpdateIndexHandler] Index update paused during index cleanup";
-                accessor.writer->commit();
-                result.paused = true;
-                result.success = false;
-                return result;
-            }
+        const PathExcludeMatcher excludeMatcher = createExcludeMatcherForProfile(context.profile());
+        const FieldSelectorPtr mtimeSelector = createModifyTimeSelector(context.profile());
 
-            const PathExcludeMatcher excludeMatcher = createExcludeMatcherForProfile(context.profile());
-            auto provider = createFileProvider(context, path);
+        OpenBitSetPtr seen = newLucene<OpenBitSet>(accessor.reader->maxDoc());
+        const IndexProfile::ScopeChecker scopeChecker = context.profile().createScopeChecker();
+
+        QStringList protectedPrefixes;
+
+        for (const QString &path : paths) {
+            if (!running.isRunning() || running.isPauseRequested())
+                break;
+
+            auto provider = TaskHandlers::createFileProvider(context, path);
             if (!provider) {
                 qCCritical(logIndex) << "[UpdateIndexHandler] Failed to create file provider for path:" << path;
+                result.success = false;
                 return result;
             }
 
+            const bool authoritativeTraversal = (provider->name() == "FileSystemProvider");
             if (provider->name() == "DirectFileListProvider") {
                 result.useAnything = true;
                 qCInfo(logIndex) << "[UpdateIndexHandler] Using ANYTHING for file discovery";
             }
 
             reporter.setTotal(provider->totalCount());
-            qCDebug(logIndex) << "[UpdateIndexHandler] Starting file update processing, estimated total files:" << provider->totalCount();
+            qCDebug(logIndex) << "[UpdateIndexHandler] Starting file update processing for path:" << path
+                              << "estimated total files:" << provider->totalCount();
 
             provider->traverse(running, [&](const QString &file) {
                 updateFile(context, file, excludeMatcher, accessor.reader, accessor.writer, &reporter,
-                           migrator.isActive() ? &migrator : nullptr);
+                           migrator.isActive() ? &migrator : nullptr,
+                           seen, authoritativeTraversal, mtimeSelector);
             });
+            protectedPrefixes.append(provider->protectedPrefixes());
 
-            if (running.isPauseRequested()) {
-                qCInfo(logIndex) << "[UpdateIndexHandler] Index update paused by scheduler request";
-                accessor.writer->commit();
-                result.paused = true;
-                result.success = false;
-                return result;
-            }
-
-            if (!running.isRunning()) {
-                qCWarning(logIndex) << "[UpdateIndexHandler] Index update was interrupted by user request";
-                result.interrupted = true;
-            }
-
-            accessor.writer->commit();
-            if (!result.interrupted)
-                migrator.cleanup();
-
-            result.success = true;
-            result.indexChanged = reporter.indexChanged();
-            qCDebug(logIndex) << "[UpdateIndexHandler] Index update completed successfully for path:" << path;
-            return result;
-        } catch (const LuceneException &e) {
-            qCCritical(logIndex) << "[UpdateIndexHandler] Index update failed with Lucene exception, index may be corrupted:"
-                         << QString::fromStdWString(e.getError());
-            throw;
-        } catch (const std::exception &e) {
-            qCCritical(logIndex) << "[UpdateIndexHandler] Index update failed with exception:" << e.what();
+            // anything 返回的全局文件列表已覆盖所有根目录，跳过剩余 path
+            if (result.useAnything)
+                break;
+            if (!running.isRunning() || running.isPauseRequested())
+                break;
         }
 
+        if (running.isPauseRequested()) {
+            qCInfo(logIndex) << "[UpdateIndexHandler] Index update paused by scheduler request";
+            accessor.writer->commit();
+            result.paused = true;
+            result.success = false;
+            return result;
+        }
+
+        if (!running.isRunning()) {
+            qCWarning(logIndex) << "[UpdateIndexHandler] Index update was interrupted by user request";
+            result.interrupted = true;
+        }
+
+        if (!result.interrupted) {
+            reconcileUnseenDocuments(context, accessor.reader, accessor.writer, seen,
+                                     scopeChecker, excludeMatcher, protectedPrefixes,
+                                     running, &reporter);
+        }
+
+        if (running.isPauseRequested()) {
+            qCInfo(logIndex) << "[UpdateIndexHandler] Index update paused during reconciliation";
+            accessor.writer->commit();
+            result.paused = true;
+            result.success = false;
+            return result;
+        }
+
+        if (!running.isRunning()) {
+            qCWarning(logIndex) << "[UpdateIndexHandler] Index update was interrupted during reconciliation";
+            result.interrupted = true;
+        }
+
+        accessor.writer->commit();
+        if (!result.interrupted)
+            migrator.cleanup();
+
+        result.success = true;
+        result.indexChanged = reporter.indexChanged();
+        qCInfo(logIndex) << "[UpdateIndexHandler] Index update completed successfully - paths:" << paths.size()
+                         << "indexChanged:" << result.indexChanged;
         return result;
+    } catch (const LuceneException &e) {
+        qCCritical(logIndex) << "[UpdateIndexHandler] Index update failed with Lucene exception, index may be corrupted:"
+                     << QString::fromStdWString(e.getError());
+        throw;
+    } catch (const std::exception &e) {
+        qCCritical(logIndex) << "[UpdateIndexHandler] Index update failed with exception:" << e.what();
+    }
+
+    return result;
+}
+}   // namespace
+
+TaskHandler TaskHandlers::UpdateIndexHandler(const IndexContext &context)
+{
+    return [context](const QString &path, TaskState &running) -> HandlerResult {
+        return updateIndexReconcileImpl(context, QStringList { path }, running);
+    };
+}
+
+TaskHandler TaskHandlers::UpdateIndexHandler(const IndexContext &context, const QStringList &paths)
+{
+    return [context, paths](const QString &, TaskState &running) -> HandlerResult {
+        return updateIndexReconcileImpl(context, paths, running);
     };
 }
 

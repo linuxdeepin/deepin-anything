@@ -8,8 +8,10 @@
 #include "lowercasengramanalyzer.h"
 #include "utils/filehash.h"
 #include "utils/indexutility.h"
+#include "utils/pathexcludematcher.h"
 #include "utils/textindexconfig.h"
 
+#include <dfm-search/dsearch_global.h>
 #include <dfm-search/field_names.h>
 #include <lucene++/LuceneHeaders.h>
 
@@ -17,6 +19,56 @@
 #include <QFileInfo>
 
 ANYTHING_INDEX_BEGIN_NAMESPACE
+
+namespace {
+
+QString normalizeScopePath(const QString &path)
+{
+    QString normalized = path;
+    if (normalized.size() > 1 && normalized.endsWith(QLatin1Char('/')))
+        normalized.chop(1);
+    return normalized;
+}
+
+bool isPathInAnyDirectory(const QString &path, const QStringList &roots)
+{
+    const QString normalizedPath = normalizeScopePath(path);
+    for (const QString &root : roots) {
+        if (normalizedPath == root)
+            return true;
+        if (root == QLatin1String("/"))
+            return normalizedPath.startsWith(QLatin1Char('/'));
+        if (normalizedPath.startsWith(root + QLatin1Char('/')))
+            return true;
+    }
+    return false;
+}
+
+IndexProfile::ScopeCheckerFactory makeScopeCheckerFactory(const IndexProfile::AvailabilityChecker &availability,
+                                                          bool useDefaultBlacklist)
+{
+    return [availability, useDefaultBlacklist]() -> IndexProfile::ScopeChecker {
+        // availability 检查只需一次；索引存在性在任务期间由已打开的 reader/writer 保证
+        if (!availability || !availability())
+            return [](const QString &) { return false; };
+
+        QStringList roots;
+        for (const QString &dir : DFMSEARCH::Global::defaultIndexedDirectory())
+            roots.append(normalizeScopePath(QDir::cleanPath(dir)));
+
+        PathExcludeMatcher blacklist;
+        if (useDefaultBlacklist)
+            blacklist.addPatterns(DFMSEARCH::Global::defaultBlacklistPaths());
+
+        return [roots, blacklist](const QString &path) -> bool {
+            if (blacklist.hasPatterns() && blacklist.shouldExclude(path))
+                return false;
+            return isPathInAnyDirectory(path, roots);
+        };
+    };
+}
+
+}   // namespace
 
 IndexProfile::Type IndexProfile::type() const
 {
@@ -66,6 +118,17 @@ int IndexProfile::runtimeIndexVersion() const
 bool IndexProfile::isPathInScope(const QString &path) const
 {
     return m_providers.scope ? m_providers.scope(path) : false;
+}
+
+IndexProfile::ScopeChecker IndexProfile::createScopeChecker() const
+{
+    if (m_providers.scopeCheckerFactory)
+        return m_providers.scopeCheckerFactory();
+    if (m_providers.scope) {
+        ScopeChecker scope = m_providers.scope;
+        return [scope](const QString &path) { return scope(path); };
+    }
+    return [](const QString &) { return false; };
 }
 
 bool IndexProfile::isCandidateFile(const QString &path) const
@@ -258,6 +321,7 @@ IndexProfile IndexProfile::content()
     providers.analyzer = []() -> boost::shared_ptr<void> {
         return Lucene::newLucene<LowerCaseNGramAnalyzer>(1, 2);
     };
+    providers.scopeCheckerFactory = makeScopeCheckerFactory(providers.availability, false);
 
     return IndexProfile {
         Identity { Type::Content, QStringLiteral("content"),
@@ -294,6 +358,7 @@ IndexProfile IndexProfile::ocr()
     providers.analyzer = []() -> boost::shared_ptr<void> {
         return Lucene::newLucene<LowerCaseNGramAnalyzer>(1, 2);
     };
+    providers.scopeCheckerFactory = makeScopeCheckerFactory(providers.availability, false);
 
     Capabilities capabilities;
     // OCR 单文件提取成本高，Light 分级阈值独立于全局配置（保持 dconfig 动态性）
@@ -375,6 +440,7 @@ IndexProfile IndexProfile::filename()
     providers.analyzer = []() -> boost::shared_ptr<void> {
         return Lucene::newLucene<LowerCaseNGramAnalyzer>(1, 2);
     };
+    providers.scopeCheckerFactory = makeScopeCheckerFactory(providers.availability, true);
 
     return IndexProfile {
         // filename 索引不装配 extractor，无子进程可命名

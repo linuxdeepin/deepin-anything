@@ -145,9 +145,9 @@ void FileNameIndexDBusPrivate::initConnect()
                          }
 
                          qCInfo(logIndex) << "FileNameIndexDBus: Starting update task for events recovery:" << pathsToProcess;
-                         // 内部恢复：跳过全库清理（cleanupIndexs），见 UpdateIndexHandler 注释
-                         runtime->taskManager()->startTask(IndexTask::Type::Update, pathsToProcess,
-                                                           IndexTask::Grade::None, false, true);
+                         // 所有 filename Update 统一做完整 reconcile（遍历时 seen 标记，
+                         // 遍历完成后再清理 unseen 条目），事件丢失窗口产生的 ghost 一并清除。
+                         runtime->taskManager()->startTask(IndexTask::Type::Update, pathsToProcess);
                      });
 
     QObject::connect(IndexUtility::AnythingConfigWatcher::instance(), &IndexUtility::AnythingConfigWatcher::rebuildRequired,
@@ -206,9 +206,8 @@ void FileNameIndexDBusPrivate::handleSilentStart()
         if (needsRebuild || needsRecovery) {
             qCInfo(logIndex) << "FileNameIndexDBus: Starting update task - needsRebuild:" << needsRebuild
                      << "needsRecovery:" << needsRecovery << "for:" << pathsToProcess;
-            // 内部恢复（Dirty/needsRebuild）静默更新：跳过全库清理，见 UpdateIndexHandler 注释
-            runtime->taskManager()->startTask(IndexTask::Type::Update, pathsToProcess,
-                                              IndexTask::Grade::None, false, true);
+            // filename 所有 Update 统一做完整 reconcile（reconcile-on-scan），不留 ghost。
+            runtime->taskManager()->startTask(IndexTask::Type::Update, pathsToProcess);
             return;
         }
 

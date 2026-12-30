@@ -35,14 +35,15 @@ using TaskHandler = std::function<HandlerResult(const QString &path, TaskState &
 namespace TaskHandlers {
 TaskHandler CreateIndexHandler(const IndexContext &context);
 
-/// @param skipStaleCleanup 内部恢复类 Update（Dirty/断连恢复、needsRebuild 静默更新）
-///     传 true：跳过开头的 cleanupIndexs 全库清理（数百万条目时为分钟级 I/O）。
-///     删除本应由增量事件维护，cleanup 只是事件丢失/黑名单变更的兜底；跳过后
-///     丢失窗口内被删文件会在索引中残留 ghost 条目，由下一次用户手动
-///     "更新索引"（skipStaleCleanup=false）清理。用户经 DBus 触发的更新保持默认 false。
-TaskHandler UpdateIndexHandler(const IndexContext &context, bool skipStaleCleanup = false);
+/// 所有 Update 统一执行 reconcile-on-scan：遍历时用 seen 位图标记已见文档，
+/// 完整遍历成功后清理未 seen 条目（不存在/策略失效/超出 scope/黑名单）。
+TaskHandler UpdateIndexHandler(const IndexContext &context);
 
-/// Handler for resuming an interrupted Create task. Skips cleanupIndexs, uses cached
+/// 多根路径版本：一次任务内共享 reader/writer 与 seen 位图，所有根遍历完成后统一
+/// 执行未 seen 条目清理（避免按根重复遍历索引/错误清理其他根）。
+TaskHandler UpdateIndexHandler(const IndexContext &context, const QStringList &paths);
+
+/// Handler for resuming an interrupted Create task. Skips stale-entry reconciliation (create incomplete), uses cached
 /// file list + checkpoint from IndexStateStore when available, or falls back to BFS.
 /// Only selected by TaskManager when createInProgress is true.
 TaskHandler CreateResumeHandler(const IndexContext &context);

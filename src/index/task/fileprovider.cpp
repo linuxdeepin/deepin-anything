@@ -18,6 +18,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <cerrno>
 #include <QDebug>
 #include "utils/loggerrules.h"
 
@@ -34,13 +35,29 @@ FileSystemProvider::FileSystemProvider(IndexProfile profile, const QString &root
         m_excludeMatcher.addPatterns(m_profile.filterPolicy().blacklistProvider());
     }
 
+    // 任务级 scope 判定器：缓存 availability/roots/黑名单，避免每次目录检查都触发
+    // dfm-search 的 indexExists+listAll（实测约 95µs/次）。
+    m_scopeChecker = m_profile.createScopeChecker();
+
     qCInfo(logIndex) << "[FileSystemProvider] Initialized with root path:" << rootPath
              << "blacklist patterns:" << m_excludeMatcher.patternCount();
+}
+
+void FileSystemProvider::recordProtectedPrefix(const QString &path)
+{
+    QString clean = QDir::cleanPath(path);
+    if (clean.isEmpty())
+        return;
+    if (clean.size() > 1 && clean.endsWith(QLatin1Char('/')))
+        clean.chop(1);
+    if (!m_protectedPrefixes.contains(clean))
+        m_protectedPrefixes.append(clean);
 }
 
 void FileSystemProvider::traverse(TaskState &state, const FileHandler &handler)
 {
     qCInfo(logIndex) << "[FileSystemProvider::traverse] Starting file system traversal from:" << m_rootPath;
+    m_protectedPrefixes.clear();
 
     // Refresh mount info so newly added network mounts are detected.
     NetworkMountDetector::instance().refresh();
@@ -65,13 +82,15 @@ void FileSystemProvider::traverse(TaskState &state, const FileHandler &handler)
         // 检查是否应该跳过此目录
         if (IndexTraverseUtils::shouldSkipDirectory(currentPath)) {
             qCDebug(logIndex) << "[FileSystemProvider::traverse] Skipping directory:" << currentPath;
+            recordProtectedPrefix(currentPath);
             continue;
         }
 
         // 检查是否是系统目录或绑定目录
-        if (!m_profile.isPathInScope(currentPath)) {
+        if (!m_scopeChecker(currentPath)) {
             if (bindPathTable.contains(currentPath)) {
                 qCDebug(logIndex) << "[FileSystemProvider::traverse] Skipping system/bind directory:" << currentPath;
+                recordProtectedPrefix(currentPath);
                 continue;
             }
         }
@@ -80,12 +99,14 @@ void FileSystemProvider::traverse(TaskState &state, const FileHandler &handler)
         if (currentPath.size() > FILENAME_MAX - 1 || currentPath.count('/') > 30) {
             qCWarning(logIndex) << "[FileSystemProvider::traverse] Path too long or deep, skipping:" << currentPath
                         << "length:" << currentPath.size() << "depth:" << currentPath.count('/');
+            recordProtectedPrefix(currentPath);
             continue;
         }
 
         // 检查目录是否已访问
         if (!IndexTraverseUtils::isValidDirectory(currentPath, visitedDirs)) {
             qCDebug(logIndex) << "[FileSystemProvider::traverse] Directory already visited or invalid:" << currentPath;
+            recordProtectedPrefix(currentPath);
             continue;
         }
 
@@ -99,6 +120,7 @@ void FileSystemProvider::traverse(TaskState &state, const FileHandler &handler)
         if (!dir) {
             qCWarning(logIndex) << "[FileSystemProvider::traverse] Failed to open directory:" << currentPath
                         << "error:" << strerror(errno);
+            recordProtectedPrefix(currentPath);
             continue;
         }
 
@@ -128,6 +150,8 @@ void FileSystemProvider::traverse(TaskState &state, const FileHandler &handler)
             if (lstat(fullPath.toStdString().c_str(), &st) == -1) {
                 qCDebug(logIndex) << "[FileSystemProvider::traverse] Failed to stat file:" << fullPath
                           << "error:" << strerror(errno);
+                if (errno != ENOENT && errno != ENOTDIR)
+                    recordProtectedPrefix(fullPath);
                 continue;
             }
 
@@ -135,16 +159,20 @@ void FileSystemProvider::traverse(TaskState &state, const FileHandler &handler)
             if (S_ISREG(st.st_mode)) {
                 QString fileName = QString::fromUtf8(entry->d_name);
                 // 早期扩展名过滤 - 避免昂贵的路径验证
-                if (IndexTraverseUtils::isValidFile(fullPath) && m_profile.isCandidateFile(fullPath)
-                    && !m_excludeMatcher.shouldExclude(fullPath)) {
+                if (!IndexTraverseUtils::isValidFile(fullPath)) {
+                    // 路径校验失败（如权限/异常路径）时无法确认存在性，保护该路径
+                    recordProtectedPrefix(fullPath);
+                } else if (m_profile.isCandidateFile(fullPath)
+                           && !m_excludeMatcher.shouldExclude(fullPath)) {
                     handler(fullPath);
                     processedFiles++;
                 }
             }
             // 对于目录，检查是否应该跳过（含 per-profile 黑名单，如索引目录），然后加入队列
             else if (S_ISDIR(st.st_mode)) {
-                if (!IndexTraverseUtils::shouldSkipDirectory(fullPath)
-                    && !m_excludeMatcher.shouldExclude(fullPath)) {
+                if (IndexTraverseUtils::shouldSkipDirectory(fullPath)) {
+                    recordProtectedPrefix(fullPath);
+                } else if (!m_excludeMatcher.shouldExclude(fullPath)) {
                     dirQueue.enqueue(fullPath);
                 }
             }
@@ -211,6 +239,7 @@ MixedPathListProvider::MixedPathListProvider(IndexProfile profile, const QString
     if (m_profile.filterPolicy().blacklistProvider) {
         m_excludeMatcher.addPatterns(m_profile.filterPolicy().blacklistProvider());
     }
+    m_scopeChecker = m_profile.createScopeChecker();
 
     qCInfo(logIndex) << "[MixedPathListProvider] Initialized with" << pathList.size() << "paths,"
              << "profile blacklist patterns:" << m_excludeMatcher.patternCount();
@@ -254,7 +283,7 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
         // 必须在 exists 检查之前识别；dir link 绝不入遍历队列。
         if (fileInfo.isSymLink()) {
             if (m_profile.filterPolicy().indexSymlinks
-                && m_profile.isPathInScope(path)
+                && m_scopeChecker(path)
                 && m_profile.isCandidateFile(path)
                 && !m_excludeMatcher.shouldExclude(path)
                 && !processedFiles.contains(path)) {
@@ -272,7 +301,7 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
 
         if (fileInfo.isFile()) {
             if (IndexTraverseUtils::isValidFile(path)
-                && m_profile.isPathInScope(path)
+                && m_scopeChecker(path)
                 && m_profile.isCandidateFile(path)) {
                 // 检查是否已经处理过这个文件
                 if (!processedFiles.contains(path)) {
@@ -299,7 +328,7 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
                 // 目录自身建档（filename profile）：与上方文件分支同构，
                 // 同样受 scope 约束，避免范围外路径混入索引
                 if (m_profile.filterPolicy().indexDirectories
-                    && m_profile.isPathInScope(path)) {
+                    && m_scopeChecker(path)) {
                     handler(path);
                 }
                 dirQueue.enqueue(path);
@@ -392,7 +421,7 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
             // 对于普通文件，早期扩展名过滤
             if (S_ISREG(st.st_mode)) {
                 if (IndexTraverseUtils::isValidFile(fullPath)
-                    && m_profile.isPathInScope(fullPath)
+                    && m_scopeChecker(fullPath)
                     && m_profile.isCandidateFile(fullPath)
                     && !m_excludeMatcher.shouldExclude(fullPath)) {
                     handler(fullPath);
@@ -411,7 +440,7 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
             // 符号链接条目（filename profile）：link 本身作为条目入索引，
             // 绝不跟随/入队（dir link 内部内容不经链接路径索引）
             else if (S_ISLNK(st.st_mode) && m_profile.filterPolicy().indexSymlinks) {
-                if (m_profile.isPathInScope(fullPath)
+                if (m_scopeChecker(fullPath)
                     && m_profile.isCandidateFile(fullPath)
                     && !m_excludeMatcher.shouldExclude(fullPath)
                     && !processedFiles.contains(fullPath)) {

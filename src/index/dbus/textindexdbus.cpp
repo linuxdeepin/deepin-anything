@@ -140,9 +140,8 @@ void TextIndexDBusPrivate::handleSilentStart()
         if (needsRebuild || needsRecovery) {
             qCInfo(logIndex) << "TextIndexDBus: Starting update task - needsRebuild:" << needsRebuild
                      << "needsRecovery:" << needsRecovery << "for:" << pathsToProcess;
-            // 内部恢复（Dirty/needsRebuild）静默更新：跳过全库清理，见 UpdateIndexHandler 注释
-            runtime->taskManager()->startTask(IndexTask::Type::Update, pathsToProcess,
-                                              IndexTask::Grade::None, false, true);
+            // 所有 Update 统一做 reconcile-on-scan（遍历后清理 unseen 条目），不留 ghost。
+            runtime->taskManager()->startTask(IndexTask::Type::Update, pathsToProcess);
             return;
         }
 
@@ -368,9 +367,8 @@ void TextIndexDBusPrivate::handleConfigChanged()
         // Only start update task if index database exists
         if (q->IndexDatabaseExists()) {
             qCInfo(logIndex) << "TextIndexDBus: Starting index update task due to supported file extensions change for paths:" << pathsToProcess;
-            // 内部配置变更更新：跳过全库清理，见 UpdateIndexHandler 注释
-            runtime->taskManager()->startTask(IndexTask::Type::Update, pathsToProcess,
-                                              IndexTask::Grade::None, false, true);
+            // 配置变更更新同样走 reconcile-on-scan，策略失效/新扩展名条目统一清理。
+            runtime->taskManager()->startTask(IndexTask::Type::Update, pathsToProcess);
         } else {
             qCWarning(logIndex) << "TextIndexDBus: Cannot start index update task, index database does not exist";
         }
