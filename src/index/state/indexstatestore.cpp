@@ -12,6 +12,7 @@
 #include <QJsonParseError>
 #include <QSaveFile>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_BEGIN_NAMESPACE
 
@@ -42,13 +43,13 @@ QJsonObject readStatusJson(const QString &filePath)
     file.close();
 
     if (parseError.error != QJsonParseError::NoError) {
-        qWarning() << "IndexStateStore::readStatusJson: failed to parse JSON from:" << file.fileName()
+        qCWarning(logIndex) << "IndexStateStore::readStatusJson: failed to parse JSON from:" << file.fileName()
                     << "error:" << parseError.errorString();
         return QJsonObject();
     }
 
     if (!doc.isObject()) {
-        qWarning() << "IndexStateStore::readStatusJson: JSON root is not an object in:" << file.fileName();
+        qCWarning(logIndex) << "IndexStateStore::readStatusJson: JSON root is not an object in:" << file.fileName();
         return QJsonObject();
     }
 
@@ -68,20 +69,20 @@ bool writeStatusJson(const QString &filePath, const QJsonObject &obj)
 
     QSaveFile file(filePath);
     if (!file.open(QIODevice::WriteOnly)) {
-        qWarning() << "IndexStateStore::writeStatusJson: failed to open file:" << file.fileName()
+        qCWarning(logIndex) << "IndexStateStore::writeStatusJson: failed to open file:" << file.fileName()
                     << "error:" << file.errorString();
         return false;
     }
 
     const QByteArray data = QJsonDocument(obj).toJson();
     if (file.write(data) != data.size()) {
-        qWarning() << "IndexStateStore::writeStatusJson: failed to fully write file:" << file.fileName();
+        qCWarning(logIndex) << "IndexStateStore::writeStatusJson: failed to fully write file:" << file.fileName();
         file.cancelWriting();
         return false;
     }
 
     if (!file.commit()) {
-        qWarning() << "IndexStateStore::writeStatusJson: failed to commit file:" << file.fileName()
+        qCWarning(logIndex) << "IndexStateStore::writeStatusJson: failed to commit file:" << file.fileName()
                     << "error:" << file.errorString();
         return false;
     }
@@ -113,7 +114,7 @@ IndexUtility::IndexState IndexStateStore::getIndexState() const
             return IndexUtility::IndexState::Dirty;
         }
 
-        qWarning() << "IndexStateStore::getIndexState: invalid state value for profile:" << m_profile.id()
+        qCWarning(logIndex) << "IndexStateStore::getIndexState: invalid state value for profile:" << m_profile.id()
                     << "value:" << state;
     }
 
@@ -131,7 +132,7 @@ void IndexStateStore::setIndexState(IndexUtility::IndexState state) const
         stateStr = Defines::kStateDirty;
         break;
     default:
-        qWarning() << "IndexStateStore::setIndexState: unsupported state for profile:" << m_profile.id();
+        qCWarning(logIndex) << "IndexStateStore::setIndexState: unsupported state for profile:" << m_profile.id();
         return;
     }
 

@@ -11,6 +11,7 @@
 
 #include <list>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_USE_NAMESPACE
 using namespace Lucene;
@@ -62,26 +63,26 @@ DocumentPtr createMovedDocument(const IndexContext &context, const DocumentPtr &
 FileMoveProcessor::FileMoveProcessor(const IndexContext &context, const SearcherPtr &searcher, const IndexWriterPtr &writer)
     : m_searcher(searcher), m_writer(writer), m_context(&context)
 {
-    qDebug() << "[FileMoveProcessor] Initialized with searcher and writer";
+    qCDebug(logIndex) << "[FileMoveProcessor] Initialized with searcher and writer";
 }
 
 bool FileMoveProcessor::processFileMove(const QString &fromPath, const QString &toPath)
 {
     try {
-        qInfo() << "[FileMoveProcessor::processFileMove] Processing file move:" << fromPath << "->" << toPath;
+        qCInfo(logIndex) << "[FileMoveProcessor::processFileMove] Processing file move:" << fromPath << "->" << toPath;
 
         TermQueryPtr pathQuery = newLucene<TermQuery>(
                 newLucene<Term>(m_context->profile().pathField(), fromPath.toStdWString()));
 
         TopDocsPtr searchResult = m_searcher->search(pathQuery, 1);
         if (!searchResult || searchResult->totalHits == 0) {
-            qDebug() << "[FileMoveProcessor::processFileMove] Source file not found in index:" << fromPath;
+            qCDebug(logIndex) << "[FileMoveProcessor::processFileMove] Source file not found in index:" << fromPath;
 
             // Check if target file should be indexed
             if (m_context->profile().isCandidateFile(toPath) && QFileInfo(toPath).exists()) {
                 if (isFileInIndex(toPath)) {
                     // Smart detection: Editor save pattern (temporary file renamed to indexed file)
-                    qInfo() << "[FileMoveProcessor::processFileMove] Detected editor save pattern - temporary file"
+                    qCInfo(logIndex) << "[FileMoveProcessor::processFileMove] Detected editor save pattern - temporary file"
                              << fromPath << "renamed to indexed file" << toPath << "- updating content";
                     return processContentUpdateWithCache(toPath, "editor save pattern");
                 } else {
@@ -90,13 +91,13 @@ bool FileMoveProcessor::processFileMove(const QString &fromPath, const QString &
                     // 1. Files moved from unindexed directories
                     // 2. Index corruption or incomplete indexing
                     // 3. External file operations
-                    qInfo() << "[FileMoveProcessor::processFileMove] Fallback indexing for supported file not in index:"
+                    qCInfo(logIndex) << "[FileMoveProcessor::processFileMove] Fallback indexing for supported file not in index:"
                              << toPath;
                     return processContentUpdateWithCache(toPath, "fallback indexing");
                 }
             }
 
-            qDebug() << "[FileMoveProcessor::processFileMove] Target file not in index or not supported, skipping move operation";
+            qCDebug(logIndex) << "[FileMoveProcessor::processFileMove] Target file not in index or not supported, skipping move operation";
             return true;   // Not an error, file might not be indexed
         }
 
@@ -112,7 +113,7 @@ bool FileMoveProcessor::processFileMove(const QString &fromPath, const QString &
 
         DocumentPtr doc = m_searcher->doc(searchResult->scoreDocs[0]->doc);
         if (!doc) {
-            qWarning() << "[FileMoveProcessor::processFileMove] Failed to retrieve document for:" << fromPath;
+            qCWarning(logIndex) << "[FileMoveProcessor::processFileMove] Failed to retrieve document for:" << fromPath;
             return false;
         }
 
@@ -120,7 +121,7 @@ bool FileMoveProcessor::processFileMove(const QString &fromPath, const QString &
         // 重算 path/ancestor_paths 及 builder 声明的路径派生字段
         DocumentPtr newDoc = createMovedDocument(*m_context, doc, toPath, collectDerivedSpecs(*m_context));
         if (!newDoc) {
-            qWarning() << "[FileMoveProcessor::processFileMove] Failed to copy document fields for:" << fromPath;
+            qCWarning(logIndex) << "[FileMoveProcessor::processFileMove] Failed to copy document fields for:" << fromPath;
             return false;
         }
 
@@ -133,15 +134,15 @@ bool FileMoveProcessor::processFileMove(const QString &fromPath, const QString &
         m_processedPaths.remove(fromPath);   // Remove old path
         m_processedPaths.insert(toPath);   // Add new path
 
-        qInfo() << "[FileMoveProcessor::processFileMove] Successfully updated file document path:"
+        qCInfo(logIndex) << "[FileMoveProcessor::processFileMove] Successfully updated file document path:"
                  << fromPath << "->" << toPath;
         return true;
     } catch (const LuceneException &e) {
-        qWarning() << "[FileMoveProcessor::processFileMove] File move processing failed with Lucene exception:"
+        qCWarning(logIndex) << "[FileMoveProcessor::processFileMove] File move processing failed with Lucene exception:"
                     << fromPath << "error:" << QString::fromStdWString(e.getError());
         return false;
     } catch (const std::exception &e) {
-        qWarning() << "[FileMoveProcessor::processFileMove] File move processing failed with exception:"
+        qCWarning(logIndex) << "[FileMoveProcessor::processFileMove] File move processing failed with exception:"
                     << fromPath << "error:" << e.what();
         return false;
     }
@@ -150,7 +151,7 @@ bool FileMoveProcessor::processFileMove(const QString &fromPath, const QString &
 bool FileMoveProcessor::rebuildDocumentForMove(const QString &fromPath, const QString &toPath)
 {
     if (!m_context->documentBuilder()) {
-        qWarning() << "[FileMoveProcessor::rebuildDocumentForMove] Missing document builder for profile:"
+        qCWarning(logIndex) << "[FileMoveProcessor::rebuildDocumentForMove] Missing document builder for profile:"
                     << m_context->profile().id();
         return false;
     }
@@ -158,7 +159,7 @@ bool FileMoveProcessor::rebuildDocumentForMove(const QString &fromPath, const QS
     try {
         DocumentPtr newDoc = m_context->documentBuilder()->build(toPath, QString());
         if (!newDoc) {
-            qWarning() << "[FileMoveProcessor::rebuildDocumentForMove] Failed to rebuild document for:" << toPath;
+            qCWarning(logIndex) << "[FileMoveProcessor::rebuildDocumentForMove] Failed to rebuild document for:" << toPath;
             return false;
         }
 
@@ -170,20 +171,20 @@ bool FileMoveProcessor::rebuildDocumentForMove(const QString &fromPath, const QS
         m_processedPaths.remove(fromPath);
         m_processedPaths.insert(toPath);
 
-        qInfo() << "[FileMoveProcessor::rebuildDocumentForMove] Rebuilt document for move:"
+        qCInfo(logIndex) << "[FileMoveProcessor::rebuildDocumentForMove] Rebuilt document for move:"
                  << fromPath << "->" << toPath;
         return true;
     } catch (const LuceneException &e) {
-        qWarning() << "[FileMoveProcessor::rebuildDocumentForMove] Failed with Lucene exception:"
+        qCWarning(logIndex) << "[FileMoveProcessor::rebuildDocumentForMove] Failed with Lucene exception:"
                     << fromPath << "->" << toPath
                     << "error:" << QString::fromStdWString(e.getError());
         return false;
     } catch (const std::exception &e) {
-        qWarning() << "[FileMoveProcessor::rebuildDocumentForMove] Failed with exception:"
+        qCWarning(logIndex) << "[FileMoveProcessor::rebuildDocumentForMove] Failed with exception:"
                     << fromPath << "->" << toPath << "error:" << e.what();
         return false;
     } catch (...) {
-        qWarning() << "[FileMoveProcessor::rebuildDocumentForMove] Failed with unknown exception:"
+        qCWarning(logIndex) << "[FileMoveProcessor::rebuildDocumentForMove] Failed with unknown exception:"
                     << fromPath << "->" << toPath;
         return false;
     }
@@ -194,7 +195,7 @@ bool FileMoveProcessor::isFileInIndex(const QString &path)
     try {
         // First check if the file has been processed in current batch (but not yet committed)
         if (m_processedPaths.contains(path)) {
-            qDebug() << "[FileMoveProcessor::isFileInIndex] File found in processed cache:" << path;
+            qCDebug(logIndex) << "[FileMoveProcessor::isFileInIndex] File found in processed cache:" << path;
             return true;
         }
 
@@ -205,14 +206,14 @@ bool FileMoveProcessor::isFileInIndex(const QString &path)
         TopDocsPtr searchResult = m_searcher->search(pathQuery, 1);
         bool exists = searchResult && searchResult->totalHits > 0;
 
-        qDebug() << "[FileMoveProcessor::isFileInIndex] File existence check:" << path << "exists:" << exists;
+        qCDebug(logIndex) << "[FileMoveProcessor::isFileInIndex] File existence check:" << path << "exists:" << exists;
         return exists;
     } catch (const LuceneException &e) {
-        qWarning() << "[FileMoveProcessor::isFileInIndex] Failed to check file existence with Lucene exception:"
+        qCWarning(logIndex) << "[FileMoveProcessor::isFileInIndex] Failed to check file existence with Lucene exception:"
                     << path << "error:" << QString::fromStdWString(e.getError());
         return false;
     } catch (const std::exception &e) {
-        qWarning() << "[FileMoveProcessor::isFileInIndex] Failed to check file existence with exception:"
+        qCWarning(logIndex) << "[FileMoveProcessor::isFileInIndex] Failed to check file existence with exception:"
                     << path << "error:" << e.what();
         return false;
     }
@@ -221,10 +222,10 @@ bool FileMoveProcessor::isFileInIndex(const QString &path)
 bool FileMoveProcessor::processContentUpdate(const QString &filePath)
 {
     try {
-        qInfo() << "[FileMoveProcessor::processContentUpdate] Processing content update for file:" << filePath;
+        qCInfo(logIndex) << "[FileMoveProcessor::processContentUpdate] Processing content update for file:" << filePath;
         QFileInfo fileInfo(filePath);
         if (!fileInfo.exists()) {
-            qWarning() << "[FileMoveProcessor::processContentUpdate] File does not exist:" << filePath;
+            qCWarning(logIndex) << "[FileMoveProcessor::processContentUpdate] File does not exist:" << filePath;
             return false;
         }
 
@@ -238,7 +239,7 @@ bool FileMoveProcessor::processContentUpdate(const QString &filePath)
             const size_t maxBytes = static_cast<size_t>(truncationSizeMB) * 1024 * 1024;
             const IndexExtractionResult extraction = m_context->extractor()->extract(filePath, maxBytes);
             if (!extraction.success) {
-                qInfo() << "[FileMoveProcessor::processContentUpdate] Failed to extract content from file:"
+                qCInfo(logIndex) << "[FileMoveProcessor::processContentUpdate] Failed to extract content from file:"
                          << filePath << "error:" << extraction.error;
             }
             text = extraction.text;
@@ -251,18 +252,18 @@ bool FileMoveProcessor::processContentUpdate(const QString &filePath)
         m_writer->updateDocument(pathTerm, newDoc);
         m_hasChanges = true;
 
-        qInfo() << "[FileMoveProcessor::processContentUpdate] Successfully updated file content in index:" << filePath;
+        qCInfo(logIndex) << "[FileMoveProcessor::processContentUpdate] Successfully updated file content in index:" << filePath;
         return true;
     } catch (const LuceneException &e) {
-        qWarning() << "[FileMoveProcessor::processContentUpdate] Content update failed with Lucene exception:"
+        qCWarning(logIndex) << "[FileMoveProcessor::processContentUpdate] Content update failed with Lucene exception:"
                     << filePath << "error:" << QString::fromStdWString(e.getError());
         return false;
     } catch (const std::exception &e) {
-        qWarning() << "[FileMoveProcessor::processContentUpdate] Content update failed with exception:"
+        qCWarning(logIndex) << "[FileMoveProcessor::processContentUpdate] Content update failed with exception:"
                     << filePath << "error:" << e.what();
         return false;
     } catch (...) {
-        qWarning() << "[FileMoveProcessor::processContentUpdate] Content update failed with unknown exception:" << filePath;
+        qCWarning(logIndex) << "[FileMoveProcessor::processContentUpdate] Content update failed with unknown exception:" << filePath;
         return false;
     }
 }
@@ -273,9 +274,9 @@ bool FileMoveProcessor::processContentUpdateWithCache(const QString &filePath, c
     if (success) {
         // Update processed paths cache
         m_processedPaths.insert(filePath);
-        qInfo() << "[FileMoveProcessor::processContentUpdateWithCache] Successfully completed" << operation << "for:" << filePath;
+        qCInfo(logIndex) << "[FileMoveProcessor::processContentUpdateWithCache] Successfully completed" << operation << "for:" << filePath;
     } else {
-        qWarning() << "[FileMoveProcessor::processContentUpdateWithCache] Failed" << operation << "for:" << filePath;
+        qCWarning(logIndex) << "[FileMoveProcessor::processContentUpdateWithCache] Failed" << operation << "for:" << filePath;
     }
     return success;
 }
@@ -287,13 +288,13 @@ DirectoryMoveProcessor::DirectoryMoveProcessor(const IndexContext &context,
                                                const IndexReaderPtr &reader)
     : m_searcher(searcher), m_writer(writer), m_reader(reader), m_context(&context)
 {
-    qDebug() << "[DirectoryMoveProcessor] Initialized with searcher, writer, and reader";
+    qCDebug(logIndex) << "[DirectoryMoveProcessor] Initialized with searcher, writer, and reader";
 }
 
 bool DirectoryMoveProcessor::processDirectoryMove(const QString &fromPath, const QString &toPath, TaskState &running)
 {
     try {
-        qInfo() << "[DirectoryMoveProcessor::processDirectoryMove] Processing directory move:"
+        qCInfo(logIndex) << "[DirectoryMoveProcessor::processDirectoryMove] Processing directory move:"
                  << fromPath << "->" << toPath;
 
         // 使用 TermQuery 在 ancestor_paths 字段上进行精确匹配
@@ -303,11 +304,11 @@ bool DirectoryMoveProcessor::processDirectoryMove(const QString &fromPath, const
 
         TopDocsPtr allDocs = m_searcher->search(ancestorQuery, m_reader->maxDoc());
         if (!allDocs || allDocs->totalHits == 0) {
-            qDebug() << "[DirectoryMoveProcessor::processDirectoryMove] No documents found for directory move:" << fromPath;
+            qCDebug(logIndex) << "[DirectoryMoveProcessor::processDirectoryMove] No documents found for directory move:" << fromPath;
             return true;   // Not an error, directory might be empty or not indexed
         }
 
-        qInfo() << "[DirectoryMoveProcessor::processDirectoryMove] Found" << allDocs->totalHits
+        qCInfo(logIndex) << "[DirectoryMoveProcessor::processDirectoryMove] Found" << allDocs->totalHits
                  << "documents to update for directory move:" << fromPath;
 
         int successCount = 0;
@@ -319,19 +320,19 @@ bool DirectoryMoveProcessor::processDirectoryMove(const QString &fromPath, const
         // Batch update all matching documents
         for (int32_t i = 0; i < allDocs->totalHits; ++i) {
             if (!running.isRunning()) {
-                qInfo() << "[DirectoryMoveProcessor::processDirectoryMove] Directory move interrupted by user request";
+                qCInfo(logIndex) << "[DirectoryMoveProcessor::processDirectoryMove] Directory move interrupted by user request";
                 return false;   // Interrupted
             }
 
             if (!allDocs->scoreDocs || !allDocs->scoreDocs[i]) {
-                qWarning() << "[DirectoryMoveProcessor::processDirectoryMove] Null scoreDoc at index:" << i;
+                qCWarning(logIndex) << "[DirectoryMoveProcessor::processDirectoryMove] Null scoreDoc at index:" << i;
                 failureCount++;
                 continue;
             }
 
             DocumentPtr doc = m_searcher->doc(allDocs->scoreDocs[i]->doc);
             if (!doc) {
-                qWarning() << "[DirectoryMoveProcessor::processDirectoryMove] Null document at index:" << i;
+                qCWarning(logIndex) << "[DirectoryMoveProcessor::processDirectoryMove] Null document at index:" << i;
                 failureCount++;
                 continue;
             }
@@ -339,21 +340,21 @@ bool DirectoryMoveProcessor::processDirectoryMove(const QString &fromPath, const
             if (updateSingleDocumentPath(doc, normalizedFromPath, toPath)) {
                 successCount++;
             } else {
-                qWarning() << "[DirectoryMoveProcessor::processDirectoryMove] Failed to update document at index:" << i;
+                qCWarning(logIndex) << "[DirectoryMoveProcessor::processDirectoryMove] Failed to update document at index:" << i;
                 failureCount++;
                 // Continue with other documents
             }
         }
 
-        qInfo() << "[DirectoryMoveProcessor::processDirectoryMove] Directory move completed - successful updates:"
+        qCInfo(logIndex) << "[DirectoryMoveProcessor::processDirectoryMove] Directory move completed - successful updates:"
                  << successCount << "failed updates:" << failureCount;
         return true;
     } catch (const LuceneException &e) {
-        qWarning() << "[DirectoryMoveProcessor::processDirectoryMove] Directory move processing failed with Lucene exception:"
+        qCWarning(logIndex) << "[DirectoryMoveProcessor::processDirectoryMove] Directory move processing failed with Lucene exception:"
                     << fromPath << "error:" << QString::fromStdWString(e.getError());
         return false;
     } catch (const std::exception &e) {
-        qWarning() << "[DirectoryMoveProcessor::processDirectoryMove] Directory move processing failed with exception:"
+        qCWarning(logIndex) << "[DirectoryMoveProcessor::processDirectoryMove] Directory move processing failed with exception:"
                     << fromPath << "error:" << e.what();
         return false;
     }
@@ -371,7 +372,7 @@ bool DirectoryMoveProcessor::updateSingleDocumentPath(const DocumentPtr &doc,
         QString newPath = PathCalculator::calculateNewPathForDirectoryMove(oldPath, normalizedFromPath, toPath);
 
         if (newPath == oldPath) {
-            qDebug() << "[DirectoryMoveProcessor::updateSingleDocumentPath] No path change needed for:" << oldPath;
+            qCDebug(logIndex) << "[DirectoryMoveProcessor::updateSingleDocumentPath] No path change needed for:" << oldPath;
             return true;   // No change needed
         }
 
@@ -383,7 +384,7 @@ bool DirectoryMoveProcessor::updateSingleDocumentPath(const DocumentPtr &doc,
         DocumentPtr newDoc = createMovedDocument(*m_context, doc, newPath, collectDerivedSpecs(*m_context));
 
         if (!newDoc) {
-            qWarning() << "[DirectoryMoveProcessor::updateSingleDocumentPath] Failed to build document for:" << newPath;
+            qCWarning(logIndex) << "[DirectoryMoveProcessor::updateSingleDocumentPath] Failed to build document for:" << newPath;
             return false;
         }
 
@@ -392,15 +393,15 @@ bool DirectoryMoveProcessor::updateSingleDocumentPath(const DocumentPtr &doc,
         m_writer->updateDocument(oldTerm, newDoc);
         m_hasChanges = true;
 
-        qDebug() << "[DirectoryMoveProcessor::updateSingleDocumentPath] Successfully updated document path:"
+        qCDebug(logIndex) << "[DirectoryMoveProcessor::updateSingleDocumentPath] Successfully updated document path:"
                   << oldPath << "->" << newPath;
         return true;
     } catch (const LuceneException &e) {
-        qWarning() << "[DirectoryMoveProcessor::updateSingleDocumentPath] Failed to update document path with Lucene exception:"
+        qCWarning(logIndex) << "[DirectoryMoveProcessor::updateSingleDocumentPath] Failed to update document path with Lucene exception:"
                     << "error:" << QString::fromStdWString(e.getError());
         return false;
     } catch (const std::exception &e) {
-        qWarning() << "[DirectoryMoveProcessor::updateSingleDocumentPath] Failed to update document path with exception:"
+        qCWarning(logIndex) << "[DirectoryMoveProcessor::updateSingleDocumentPath] Failed to update document path with exception:"
                     << "error:" << e.what();
         return false;
     }

@@ -23,6 +23,7 @@
 #include <cstring>
 #include <algorithm>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_BEGIN_NAMESPACE
 
@@ -253,7 +254,7 @@ private:
                 if (errno == EAGAIN || errno == EWOULDBLOCK)
                     break;   // fully drained for now
 
-                qWarning() << "VfsMonitor: failed to receive dispatcher event:" << std::strerror(errno);
+                qCWarning(logIndex) << "VfsMonitor: failed to receive dispatcher event:" << std::strerror(errno);
                 flushPendingBatch();
                 breakConnection();
                 return;
@@ -267,14 +268,14 @@ private:
 
                 if (received == 0) {
                     // SEQPACKET EOF: the dispatcher closed the connection.
-                    qWarning() << "VfsMonitor: event dispatcher connection closed";
+                    qCWarning(logIndex) << "VfsMonitor: event dispatcher connection closed";
                     flushPendingBatch();
                     breakConnection();
                     return;
                 }
 
                 if (static_cast<size_t>(received) < kPathOffset + 1) {
-                    qWarning() << "VfsMonitor: received short dispatcher message:" << received;
+                    qCWarning(logIndex) << "VfsMonitor: received short dispatcher message:" << received;
                     continue;
                 }
 
@@ -324,7 +325,7 @@ private:
         if (mountRefreshPending) {
             mountRefreshPending = false;
             if (!d->initMountPoints())
-                qWarning() << "VfsMonitor: failed to refresh mount point aliases";
+                qCWarning(logIndex) << "VfsMonitor: failed to refresh mount point aliases";
         }
 
         d->scheduleEventDrain();
@@ -343,7 +344,7 @@ private:
             for (QueuedFsEvent &event : pendingBatch) {
                 if (d->eventQueue.size() >= d->maxQueuedEvents) {
                     if (!d->overflowFlag.fetchAndStoreRelaxed(1)) {
-                        qWarning() << "VfsMonitor: event queue full (" << d->maxQueuedEvents
+                        qCWarning(logIndex) << "VfsMonitor: event queue full (" << d->maxQueuedEvents
                                     << "), dropping events until drained";
                     }
                     break;
@@ -600,14 +601,14 @@ int VfsMonitorFileSystemWatcherPrivate::connectDispatcherSocket()
     EventRelayReceiver *receiver = event_relay_receiver_new(
         kAnythingBusName, kAnythingObjectPath, kAnythingInterfaceName);
     if (!receiver) {
-        qWarning() << "VfsMonitor: failed to create event relay receiver";
+        qCWarning(logIndex) << "VfsMonitor: failed to create event relay receiver";
         return -1;
     }
 
     int fd = -1;
     guint32 protocol_id = 0;
     if (!event_relay_receiver_get_fd(receiver, &fd, &protocol_id)) {
-        qWarning() << "VfsMonitor: failed to get fd from relay receiver";
+        qCWarning(logIndex) << "VfsMonitor: failed to get fd from relay receiver";
         event_relay_receiver_free(receiver);
         return -1;
     }
@@ -618,7 +619,7 @@ int VfsMonitorFileSystemWatcherPrivate::connectDispatcherSocket()
     event_relay_receiver_free(receiver);
 
     if (fd < 0) {
-        qWarning() << "VfsMonitor: failed to dup relay fd:" << std::strerror(errno);
+        qCWarning(logIndex) << "VfsMonitor: failed to dup relay fd:" << std::strerror(errno);
         return -1;
     }
 
@@ -646,7 +647,7 @@ bool VfsMonitorFileSystemWatcherPrivate::initDispatcher()
     Q_Q(VfsMonitorFileSystemWatcher);
 
     if (!initMountPoints()) {
-        qWarning() << "VfsMonitor: failed to initialize mount point aliases";
+        qCWarning(logIndex) << "VfsMonitor: failed to initialize mount point aliases";
     }
 
     // Reconnect timer lives on the home thread (the thread that called
@@ -677,7 +678,7 @@ bool VfsMonitorFileSystemWatcherPrivate::initDispatcher()
 
     startReaderThread(fd);
 
-    qInfo() << "VfsMonitor: connected to deepin-anything event dispatcher";
+    qCInfo(logIndex) << "VfsMonitor: connected to deepin-anything event dispatcher";
     return true;
 }
 
@@ -711,7 +712,7 @@ void VfsMonitorFileSystemWatcherPrivate::drainQueuedEvents()
         // Clean up orphaned RENAME_FROM entries.
         static constexpr int kPendingRenameCleanupThreshold = 1000;
         if (pendingRenames.size() > kPendingRenameCleanupThreshold) {
-            qWarning() << "VfsMonitor: pending rename table too large ("
+            qCWarning(logIndex) << "VfsMonitor: pending rename table too large ("
                         << pendingRenames.size() << "), clearing";
             pendingRenames.clear();
         }
@@ -725,7 +726,7 @@ void VfsMonitorFileSystemWatcherPrivate::drainQueuedEvents()
     }
 
     if (overflowFlag.testAndSetRelaxed(1, 0)) {
-        qWarning() << "VfsMonitor: userspace event queue overflowed, filesystem events were dropped";
+        qCWarning(logIndex) << "VfsMonitor: userspace event queue overflowed, filesystem events were dropped";
         Q_EMIT q->eventsLost();
     }
 }
@@ -816,7 +817,7 @@ void VfsMonitorFileSystemWatcherPrivate::handleDisconnect()
     if (!reconnectTimer)
         return;   // shutting down
 
-    qInfo() << "VfsMonitor: scheduling dispatcher reconnect in" << reconnectBackoffMs << "ms";
+    qCInfo(logIndex) << "VfsMonitor: scheduling dispatcher reconnect in" << reconnectBackoffMs << "ms";
     reconnectTimer->start(reconnectBackoffMs);
 }
 
@@ -828,7 +829,7 @@ void VfsMonitorFileSystemWatcherPrivate::attemptReconnect()
         pendingFd.storeRelaxed(fd);
         QMetaObject::invokeMethod(reader, [this, fd]() { reader->begin(fd); }, Qt::QueuedConnection);
         reconnectBackoffMs = 0;   // success: next outage restarts at 1 s
-        qInfo() << "VfsMonitor: reconnected to deepin-anything event dispatcher";
+        qCInfo(logIndex) << "VfsMonitor: reconnected to deepin-anything event dispatcher";
         return;
     }
 

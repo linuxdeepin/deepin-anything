@@ -5,6 +5,7 @@
 #include "serviceentry.h"
 #include "idleexitmanager.h"
 #include "utils/journallogger.h"
+#include "utils/loggerrules.h"
 #include "utils/trustclient.h"
 
 #include <QGuiApplication>
@@ -59,6 +60,13 @@ int main(int argc, char *argv[])
 
     qInstallMessageHandler(anything_index::journalMessageHandler);
 
+    // Must run before any Qt logging call and before QGuiApplication is
+    // constructed: Qt caches QT_LOGGING_RULES when the logging registry is
+    // initialized and environment rules take precedence over
+    // QLoggingCategory::setFilterRules(), so LoggerRules copies and unsets the
+    // variable before installing the DConfig log_rules.
+    anything_index::LoggerRules::initLoggerRules();
+
     // IdleMonitor relies on KIdleTime, whose poller plugins are tied to a QPA
     // platform integration (a QCoreApplication finds none). Run with the real
     // session platform when a display exists, offscreen otherwise (same
@@ -82,13 +90,13 @@ int main(int argc, char *argv[])
                                                 "/org/deepin/Anything",
                                                 "org.deepin.Anything",
                                                 request_fd, response_fd)) {
-            qCritical() << "deepin-anything-index: DBus trust request rejected by security loader, quit";
+            qCCritical(logIndex) << "deepin-anything-index: DBus trust request rejected by security loader, quit";
             return 1;
         }
     }
 
     if (anything_index::registerIndexServices() != 0) {
-        qWarning() << "deepin-anything-index: failed to register DBus services, exiting";
+        qCWarning(logIndex) << "deepin-anything-index: failed to register DBus services, exiting";
         return 1;
     }
 
@@ -114,7 +122,7 @@ int main(int argc, char *argv[])
         &app);
     QObject::connect(daemonWatcher, &QDBusServiceWatcher::serviceUnregistered,
                      &app, []() {
-        qWarning() << "deepin-anything-index: daemon (org.deepin.Anything) "
+        qCWarning(logIndex) << "deepin-anything-index: daemon (org.deepin.Anything) "
                       "disappeared on system bus, exiting to maintain "
                       "lifecycle binding";
         anything_index::unregisterIndexServices();
@@ -145,7 +153,7 @@ int main(int argc, char *argv[])
             if (!anything_index::indexServicesUnregistered())
                 _exit(1);
         }) != 0) {
-        qWarning() << "deepin-anything-index: failed to register atexit handler";
+        qCWarning(logIndex) << "deepin-anything-index: failed to register atexit handler";
     }
 
     // Turn SIGTERM/SIGINT into a graceful shutdown (stop monitoring, stop the
@@ -165,7 +173,7 @@ int main(int argc, char *argv[])
         sigaction(SIGTERM, &sa, nullptr);
         sigaction(SIGINT, &sa, nullptr);
     } else {
-        qWarning() << "deepin-anything-index: failed to create signal pipe, graceful shutdown disabled";
+        qCWarning(logIndex) << "deepin-anything-index: failed to create signal pipe, graceful shutdown disabled";
     }
 
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, []() {

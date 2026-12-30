@@ -4,6 +4,7 @@
 #include "textindexconfig.h"
 
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_BEGIN_NAMESPACE
 
@@ -20,7 +21,7 @@ TextIndexConfig::TextIndexConfig(QObject *parent)
                                            QString(), this))
 {
     if (!m_dconfig || !m_dconfig->isValid())
-        qWarning() << "TextIndexConfig: Failed to load DConfig schema:" << Defines::DConf::kTextIndexSchema;
+        qCWarning(logIndex) << "TextIndexConfig: Failed to load DConfig schema:" << Defines::DConf::kTextIndexSchema;
 
     if (m_dconfig) {
         loadAllConfigs();
@@ -34,7 +35,7 @@ void TextIndexConfig::setupConnections()
     // This allows automatic reloading if the config is changed externally (e.g., by dconf-editor)
     connect(m_dconfig, &Dtk::Core::DConfig::valueChanged, this,
             [this](const QString &key) {
-                qDebug() << "TextIndexConfig: DConfig changed key:" << key;
+                qCDebug(logIndex) << "TextIndexConfig: DConfig changed key:" << key;
                 // Reloading all is simpler and often acceptable.
                 loadAllConfigs();
                 emit configChanged();
@@ -44,7 +45,7 @@ void TextIndexConfig::setupConnections()
 void TextIndexConfig::loadAllConfigs()
 {
     QMutexLocker locker(&m_mutex);
-    qDebug() << "TextIndexConfig: Loading text index configurations";
+    qCDebug(logIndex) << "TextIndexConfig: Loading text index configurations";
 
     // Auto Index Update Interval (FSEventCollector event collection interval)
     m_autoIndexUpdateInterval = m_dconfig->value(
@@ -53,7 +54,7 @@ void TextIndexConfig::loadAllConfigs()
                                         .toInt();
     // Validate autoIndexUpdateInterval
     if (m_autoIndexUpdateInterval < 1 || m_autoIndexUpdateInterval > 3600) {
-        qWarning() << "TextIndexConfig: Invalid autoIndexUpdateInterval value:" << m_autoIndexUpdateInterval
+        qCWarning(logIndex) << "TextIndexConfig: Invalid autoIndexUpdateInterval value:" << m_autoIndexUpdateInterval
                     << ", using default:" << DEFAULT_AUTO_INDEX_UPDATE_INTERVAL;
         m_autoIndexUpdateInterval = DEFAULT_AUTO_INDEX_UPDATE_INTERVAL;
     }
@@ -65,7 +66,7 @@ void TextIndexConfig::loadAllConfigs()
                                             .toInt();
     // Validate monitoringStartDelaySeconds
     if (m_monitoringStartDelaySeconds < 0 || m_monitoringStartDelaySeconds > 3600) {
-        qWarning() << "TextIndexConfig: Invalid monitoringStartDelaySeconds value:" << m_monitoringStartDelaySeconds
+        qCWarning(logIndex) << "TextIndexConfig: Invalid monitoringStartDelaySeconds value:" << m_monitoringStartDelaySeconds
                     << ", using default:" << DEFAULT_MONITORING_START_DELAY_SECONDS;
         m_monitoringStartDelaySeconds = DEFAULT_MONITORING_START_DELAY_SECONDS;
     }
@@ -77,7 +78,7 @@ void TextIndexConfig::loadAllConfigs()
                                        .toInt();
     // Validate silentIndexUpdateDelay
     if (m_silentIndexUpdateDelay < 1 || m_silentIndexUpdateDelay > 3600) {
-        qWarning() << "TextIndexConfig: Invalid silentIndexUpdateDelay value:" << m_silentIndexUpdateDelay
+        qCWarning(logIndex) << "TextIndexConfig: Invalid silentIndexUpdateDelay value:" << m_silentIndexUpdateDelay
                     << ", using default:" << DEFAULT_SILENT_INDEX_UPDATE_DELAY;
         m_silentIndexUpdateDelay = DEFAULT_SILENT_INDEX_UPDATE_DELAY;
     }
@@ -101,7 +102,7 @@ void TextIndexConfig::loadAllConfigs()
                                              .toInt();
     // Validate and apply default if value is invalid (negative, zero, or too large)
     if (m_maxIndexFileTruncationSizeMB <= 0 || m_maxIndexFileTruncationSizeMB > 1024) {
-        qWarning() << "TextIndexConfig: Invalid maxIndexFileTruncationSizeMB value:" << m_maxIndexFileTruncationSizeMB << ", using default:" << DEFAULT_MAX_INDEX_FILE_TRUNCATION_SIZE_MB;
+        qCWarning(logIndex) << "TextIndexConfig: Invalid maxIndexFileTruncationSizeMB value:" << m_maxIndexFileTruncationSizeMB << ", using default:" << DEFAULT_MAX_INDEX_FILE_TRUNCATION_SIZE_MB;
         m_maxIndexFileTruncationSizeMB = DEFAULT_MAX_INDEX_FILE_TRUNCATION_SIZE_MB;
     }
 
@@ -134,7 +135,7 @@ void TextIndexConfig::loadAllConfigs()
                                                   DEFAULT_MAX_OCR_IMAGE_SIZE_MB)
                                   .toInt();
     if (m_maxOcrImageSizeMB <= 0 || m_maxOcrImageSizeMB > 1024) {
-        qWarning() << "TextIndexConfig: Invalid maxOcrImageSizeMB value:" << m_maxOcrImageSizeMB
+        qCWarning(logIndex) << "TextIndexConfig: Invalid maxOcrImageSizeMB value:" << m_maxOcrImageSizeMB
                     << ", using default:" << DEFAULT_MAX_OCR_IMAGE_SIZE_MB;
         m_maxOcrImageSizeMB = DEFAULT_MAX_OCR_IMAGE_SIZE_MB;
     }
@@ -222,9 +223,9 @@ void TextIndexConfig::loadAllConfigs()
     if (m_lightIncrementSizeThresholdMB < 1 || m_lightIncrementSizeThresholdMB > 10240)
         m_lightIncrementSizeThresholdMB = DEFAULT_LIGHT_INCREMENT_SIZE_THRESHOLD_MB;
 
-    qDebug() << "TextIndexConfig: Text index configurations loaded successfully";
+    qCDebug(logIndex) << "TextIndexConfig: Text index configurations loaded successfully";
     // You might want to print the loaded values here for debugging if needed
-    // qDebug() << "AutoIndexUpdateInterval:" << m_autoIndexUpdateInterval;
+    // qCDebug(logIndex) << "AutoIndexUpdateInterval:" << m_autoIndexUpdateInterval;
     // ... and so on
 }
 

@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_BEGIN_NAMESPACE
 
@@ -38,7 +39,7 @@ QStringList normalizedRootPaths(const QStringList &paths)
         if (QDir(absPath).exists()) {
             normalized.append(absPath);
         } else {
-            qWarning() << "FSEventCollector: Root path does not exist:" << absPath;
+            qCWarning(logIndex) << "FSEventCollector: Root path does not exist:" << absPath;
         }
     }
 
@@ -78,7 +79,7 @@ bool FSEventCollectorPrivate::init(const QStringList &rootPaths)
     this->rootPaths = normalizedRootPaths(rootPaths);
 
     if (this->rootPaths.isEmpty()) {
-        qWarning() << "FSEventCollector: No valid root paths provided for initialization";
+        qCWarning(logIndex) << "FSEventCollector: No valid root paths provided for initialization";
         return false;
     }
 
@@ -91,10 +92,10 @@ bool FSEventCollectorPrivate::init(const QStringList &rootPaths)
         // Fix: OCR/TEXT runtimes now own separate collectors, but they must reuse
         // the same process-wide directory watcher to avoid conflicting monitor setup.
         if (rootPathsChanged) {
-            qWarning() << "FSEventCollector: Reusing shared FSMonitor root paths while another collector is active:"
+            qCWarning(logIndex) << "FSEventCollector: Reusing shared FSMonitor root paths while another collector is active:"
                         << sharedState.rootPaths;
         } else {
-            qInfo() << "FSEventCollector: Reusing shared FSMonitor initialization for root paths:" << this->rootPaths;
+            qCInfo(logIndex) << "FSEventCollector: Reusing shared FSMonitor initialization for root paths:" << this->rootPaths;
         }
 
         this->rootPaths = sharedState.rootPaths;
@@ -103,7 +104,7 @@ bool FSEventCollectorPrivate::init(const QStringList &rootPaths)
     }
 
     if (!fsMonitor.initialize(this->rootPaths)) {
-        qWarning() << "FSEventCollector: Failed to initialize FSMonitor with root paths";
+        qCWarning(logIndex) << "FSEventCollector: Failed to initialize FSMonitor with root paths";
         return false;
     }
 
@@ -111,14 +112,14 @@ bool FSEventCollectorPrivate::init(const QStringList &rootPaths)
     sharedState.initialized = true;
     fsMonitor.setMaxResourceUsage(TextIndexConfig::instance().inotifyWatchesCoefficient());
 
-    qInfo() << "FSEventCollector: Initialized successfully with" << this->rootPaths.size() << "root paths";
+    qCInfo(logIndex) << "FSEventCollector: Initialized successfully with" << this->rootPaths.size() << "root paths";
     return true;
 }
 
 bool FSEventCollectorPrivate::startCollecting()
 {
     if (active) {
-        qInfo() << "FSEventCollector: Event collection already active, ignoring start request";
+        qCInfo(logIndex) << "FSEventCollector: Event collection already active, ignoring start request";
         return true;
     }
 
@@ -169,13 +170,13 @@ bool FSEventCollectorPrivate::startCollecting()
         if (sharedState.activeCollectors == 0) {
             if (!fsMonitor.start()) {
                 QObject::disconnect(&fsMonitor, nullptr, q_ptr, nullptr);
-                qWarning() << "FSEventCollector: Failed to start FSMonitor";
+                qCWarning(logIndex) << "FSEventCollector: Failed to start FSMonitor";
                 return false;
             }
 
-            qInfo() << "FSEventCollector: Started shared FSMonitor";
+            qCInfo(logIndex) << "FSEventCollector: Started shared FSMonitor";
         } else {
-            qInfo() << "FSEventCollector: Reusing active shared FSMonitor, active collectors:"
+            qCInfo(logIndex) << "FSEventCollector: Reusing active shared FSMonitor, active collectors:"
                      << sharedState.activeCollectors;
         }
 
@@ -187,7 +188,7 @@ bool FSEventCollectorPrivate::startCollecting()
     active = true;
     collectionTimer.start(collectionIntervalMs);
 
-    qInfo() << "FSEventCollector: Started event collection with interval:" << (collectionIntervalMs / 1000) << "seconds";
+    qCInfo(logIndex) << "FSEventCollector: Started event collection with interval:" << (collectionIntervalMs / 1000) << "seconds";
 
     return true;
 }
@@ -222,9 +223,9 @@ void FSEventCollectorPrivate::stopCollecting()
 
     if (shouldStopMonitor) {
         fsMonitor.stop();
-        qInfo() << "FSEventCollector: Stopped shared FSMonitor";
+        qCInfo(logIndex) << "FSEventCollector: Stopped shared FSMonitor";
     } else {
-        qInfo() << "FSEventCollector: Released shared FSMonitor lease, remaining collectors:" << remainingCollectors;
+        qCInfo(logIndex) << "FSEventCollector: Released shared FSMonitor lease, remaining collectors:" << remainingCollectors;
     }
 
     // Clear collected events
@@ -234,7 +235,7 @@ void FSEventCollectorPrivate::stopCollecting()
     movedFilesList.clear();
     directoryHintCache.clear();
 
-    qInfo() << "FSEventCollector: Stopped event collection";
+    qCInfo(logIndex) << "FSEventCollector: Stopped event collection";
 }
 
 bool FSEventCollectorPrivate::shouldTrackPath(const QString &path) const
@@ -251,7 +252,7 @@ bool FSEventCollectorPrivate::shouldTrackPath(const QString &path) const
         return true;
 
     if (!pathPredicate) {
-        qWarning() << "FSEventCollector: missing path predicate";
+        qCWarning(logIndex) << "FSEventCollector: missing path predicate";
         return false;
     }
 
@@ -277,7 +278,7 @@ void FSEventCollectorPrivate::handleFileCreated(const QString &path, const QStri
         // Add to created list to ensure reindexing
         if (shouldTrackPath(fullPath)) {
             createdFilesList.insert(fullPath);
-            qDebug() << "FSEventCollector: File recreated after deletion, adding to created list:" << fullPath;
+            qCDebug(logIndex) << "FSEventCollector: File recreated after deletion, adding to created list:" << fullPath;
         }
     } else {
         // Check if this file is under a directory that's already in the created list
@@ -285,7 +286,7 @@ void FSEventCollectorPrivate::handleFileCreated(const QString &path, const QStri
             // Only insert if file has supported extension or is a directory
             if (shouldTrackPath(fullPath)) {
                 createdFilesList.insert(fullPath);
-                qDebug() << "FSEventCollector: Added to created list:" << fullPath;
+                qCDebug(logIndex) << "FSEventCollector: Added to created list:" << fullPath;
 
                 // If this is a directory, remove any files in the list that are under this directory
                 if (isDirectory(fullPath)) {
@@ -317,20 +318,20 @@ void FSEventCollectorPrivate::handleFileDeleted(const QString &path, const QStri
     // 3. Otherwise, add to deleted list
     if (createdFilesList.contains(fullPath)) {
         createdFilesList.remove(fullPath);
-        qDebug() << "FSEventCollector: Removed from created list due to deletion:" << fullPath;
+        qCDebug(logIndex) << "FSEventCollector: Removed from created list due to deletion:" << fullPath;
         if (shouldTrackPath(fullPath)) {
             deletedFilesList.insert(fullPath);
-            qDebug() << "FSEventCollector: Added to deleted list:" << fullPath;
+            qCDebug(logIndex) << "FSEventCollector: Added to deleted list:" << fullPath;
         }
     } else {
         if (modifiedFilesList.contains(fullPath)) {
             modifiedFilesList.remove(fullPath);
-            qDebug() << "FSEventCollector: Removed from modified list due to deletion:" << fullPath;
+            qCDebug(logIndex) << "FSEventCollector: Removed from modified list due to deletion:" << fullPath;
         }
 
         if (shouldTrackPath(fullPath)) {
             deletedFilesList.insert(fullPath);
-            qDebug() << "FSEventCollector: Added to deleted list:" << fullPath;
+            qCDebug(logIndex) << "FSEventCollector: Added to deleted list:" << fullPath;
         }
     }
 
@@ -356,7 +357,7 @@ void FSEventCollectorPrivate::handleFileClosed(const QString &path, const QStrin
     // 3. Otherwise, add to modified list
     if (createdFilesList.contains(fullPath) || deletedFilesList.contains(fullPath)) {
         // No need to track modifications for newly created or deleted files
-        qDebug() << "FSEventCollector: Ignored modification for created/deleted file:" << fullPath;
+        qCDebug(logIndex) << "FSEventCollector: Ignored modification for created/deleted file:" << fullPath;
     } else {
         // For modified files, we only care about actual files, not directories
         // So we don't need to check for parent directories or redundant entries
@@ -364,7 +365,7 @@ void FSEventCollectorPrivate::handleFileClosed(const QString &path, const QStrin
             // Only insert if file has supported extension
             if (shouldTrackPath(fullPath) && QFileInfo(fullPath).exists()) {
                 modifiedFilesList.insert(fullPath);
-                qDebug() << "FSEventCollector: Added to modified list:" << fullPath;
+                qCDebug(logIndex) << "FSEventCollector: Added to modified list:" << fullPath;
             }
         }
     }
@@ -410,7 +411,7 @@ void FSEventCollectorPrivate::handleFileMoved(const QString &fromPath, const QSt
     // This happens when renaming to unsupported extension or moving to excluded location
     // Action: Delete the index entry for source file
     if (fromShouldIndex && !toShouldIndex) {
-        qDebug() << "FSEventCollector: File moved from indexed to non-indexed, treating as deletion:"
+        qCDebug(logIndex) << "FSEventCollector: File moved from indexed to non-indexed, treating as deletion:"
                   << fullFromPath << "->" << fullToPath;
         handleFileDeleted(fromPath, fromName);
         return;
@@ -419,7 +420,7 @@ void FSEventCollectorPrivate::handleFileMoved(const QString &fromPath, const QSt
     // Scenario 3: Neither source nor target should be indexed (e.g., a.abc → b.xyz)
     // Action: Ignore this move operation
     if (!fromShouldIndex && !toShouldIndex) {
-        qDebug() << "FSEventCollector: File moved between non-indexed files, ignoring:"
+        qCDebug(logIndex) << "FSEventCollector: File moved between non-indexed files, ignoring:"
                   << fullFromPath << "->" << fullToPath;
         return;
     }
@@ -442,7 +443,7 @@ void FSEventCollectorPrivate::handleFileMoved(const QString &fromPath, const QSt
         createdFilesList.remove(fullFromPath);
         if (toShouldIndex) {
             createdFilesList.insert(fullToPath);
-            qDebug() << "FSEventCollector: Converted move to creation, source was newly created:" << fullFromPath << "->" << fullToPath;
+            qCDebug(logIndex) << "FSEventCollector: Converted move to creation, source was newly created:" << fullFromPath << "->" << fullToPath;
         }
         hasConflict = true;
     }
@@ -450,12 +451,12 @@ void FSEventCollectorPrivate::handleFileMoved(const QString &fromPath, const QSt
     // If the source was in modified list, remove it since it's being moved
     if (modifiedFilesList.contains(fullFromPath)) {
         modifiedFilesList.remove(fullFromPath);
-        qDebug() << "FSEventCollector: Removed from modified list due to move:" << fullFromPath;
+        qCDebug(logIndex) << "FSEventCollector: Removed from modified list due to move:" << fullFromPath;
     }
 
     // If destination already exists in any list, we have a conflict - fall back to delete+create
     if (createdFilesList.contains(fullToPath) || deletedFilesList.contains(fullToPath) || modifiedFilesList.contains(fullToPath) || movedFilesList.contains(fullToPath)) {
-        qWarning() << "FSEventCollector: Move conflict detected, falling back to delete+create:" << fullFromPath << "->" << fullToPath;
+        qCWarning(logIndex) << "FSEventCollector: Move conflict detected, falling back to delete+create:" << fullFromPath << "->" << fullToPath;
         handleFileDeleted(fromPath, fromName);
         handleFileCreated(toPath, toName);
         return;
@@ -464,7 +465,7 @@ void FSEventCollectorPrivate::handleFileMoved(const QString &fromPath, const QSt
     // If no conflicts, track as a move operation for efficient index update
     if (!hasConflict) {
         movedFilesList.insert(fullFromPath, fullToPath);
-        qDebug() << "FSEventCollector: Added to moved list:" << fullFromPath << "->" << fullToPath;
+        qCDebug(logIndex) << "FSEventCollector: Added to moved list:" << fullFromPath << "->" << fullToPath;
 
         // Check if max event count exceeded after adding
         if (isMaxEventCountExceeded()) {
@@ -539,7 +540,7 @@ void FSEventCollectorPrivate::flushCollectedEvents()
 
     // Log event counts only when there are events to avoid noise
     if (!created.isEmpty() || !deleted.isEmpty() || !modified.isEmpty() || !moved.isEmpty()) {
-        qDebug() << "FSEventCollector: Flushing events - Created:" << created.size()
+        qCDebug(logIndex) << "FSEventCollector: Flushing events - Created:" << created.size()
                   << "Deleted:" << deleted.size()
                   << "Modified:" << modified.size()
                   << "Moved:" << moved.size();
@@ -590,7 +591,7 @@ void FSEventCollectorPrivate::removeRedundantEntries(QSet<QString> &filesList)
     // Remove redundant paths from the original list
     for (const QString &path : redundantPaths) {
         filesList.remove(path);
-        qDebug() << "FSEventCollector: Removed redundant entry, parent directory exists in list:" << path;
+        qCDebug(logIndex) << "FSEventCollector: Removed redundant entry, parent directory exists in list:" << path;
     }
 }
 
@@ -673,7 +674,7 @@ void FSEventCollectorPrivate::cleanupRedundantEntries()
     for (const QString &modifiedPath : std::as_const(modifiedFilesList)) {
         if (isChildOfAnyPath(modifiedPath, allDirectories)) {
             redundantModified.insert(modifiedPath);
-            qDebug() << "FSEventCollector: Removed redundant modified entry, parent directory in created/deleted lists:" << modifiedPath;
+            qCDebug(logIndex) << "FSEventCollector: Removed redundant modified entry, parent directory in created/deleted lists:" << modifiedPath;
         }
     }
 
@@ -788,7 +789,7 @@ void FSEventCollector::setCollectionInterval(int seconds)
 
     // Validate input
     if (seconds <= 0) {
-        qWarning() << "FSEventCollector: Invalid collection interval:" << seconds << "seconds, must be positive";
+        qCWarning(logIndex) << "FSEventCollector: Invalid collection interval:" << seconds << "seconds, must be positive";
         return;
     }
 
@@ -801,7 +802,7 @@ void FSEventCollector::setCollectionInterval(int seconds)
         d->collectionTimer.start(d->collectionIntervalMs);
     }
 
-    qInfo() << "FSEventCollector: Collection interval set to" << seconds << "seconds";
+    qCInfo(logIndex) << "FSEventCollector: Collection interval set to" << seconds << "seconds";
 }
 
 
@@ -810,7 +811,7 @@ void FSEventCollector::setCollectionIntervalMs(int ms)
     Q_D(FSEventCollector);
 
     if (ms <= 0) {
-        qWarning() << "FSEventCollector: Invalid collection interval:" << ms << "ms, must be positive";
+        qCWarning(logIndex) << "FSEventCollector: Invalid collection interval:" << ms << "ms, must be positive";
         return;
     }
 
@@ -821,7 +822,7 @@ void FSEventCollector::setCollectionIntervalMs(int ms)
         d->collectionTimer.start(d->collectionIntervalMs);
     }
 
-    qInfo() << "FSEventCollector: Collection interval set to" << ms << "ms";
+    qCInfo(logIndex) << "FSEventCollector: Collection interval set to" << ms << "ms";
 }
 
 int FSEventCollector::collectionInterval() const
@@ -836,12 +837,12 @@ void FSEventCollector::setMaxEventCount(int count)
 
     // Validate input
     if (count <= 0) {
-        qWarning() << "FSEventCollector: Invalid max event count:" << count << ", must be positive";
+        qCWarning(logIndex) << "FSEventCollector: Invalid max event count:" << count << ", must be positive";
         return;
     }
 
     d->maxEvents = count;
-    qInfo() << "FSEventCollector: Max event count set to" << count;
+    qCInfo(logIndex) << "FSEventCollector: Max event count set to" << count;
 
     // Check if current count exceeds new max
     if (d->isMaxEventCountExceeded()) {
@@ -873,7 +874,7 @@ void FSEventCollector::clearEvents()
     d->deletedDirectoriesMarker.clear();
     d->directoryHintCache.clear();
 
-    qInfo() << "FSEventCollector: Cleared all collected events";
+    qCInfo(logIndex) << "FSEventCollector: Cleared all collected events";
 }
 
 QStringList FSEventCollector::createdFiles() const

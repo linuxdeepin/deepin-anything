@@ -58,6 +58,7 @@ set(INDEX_SOURCES
     utils/networkmountdetector.cpp
     utils/indexutility.cpp
     utils/journallogger.cpp
+    utils/loggerrules.cpp
     utils/pathexcludematcher.cpp
     utils/pinyinprocessor.cpp
     utils/systemdcpuutils.cpp

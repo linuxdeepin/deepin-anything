@@ -10,6 +10,7 @@
 #include <QDBusMessage>
 #include <QTimer>
 #include <DConfig>
+#include "utils/loggerrules.h"
 
 // qDBusAddSpyHook is a Qt DBus internal function exported from libQt6DBus.
 // It registers a callback invoked for every D-Bus message that flows
@@ -49,19 +50,19 @@ void startIdleExitManager()
         timeoutMinutes = dconfig->value(QString::fromLatin1(kIdleExitTimeoutKey),
                                         kDefaultIdleExitTimeoutMinutes).toInt();
         if (timeoutMinutes < 0) {
-            qWarning() << "deepin-anything-index: invalid idle_exit_timeout_minutes"
+            qCWarning(logIndex) << "deepin-anything-index: invalid idle_exit_timeout_minutes"
                        << timeoutMinutes << ", using default"
                        << kDefaultIdleExitTimeoutMinutes;
             timeoutMinutes = kDefaultIdleExitTimeoutMinutes;
         }
     } else {
-        qWarning() << "deepin-anything-index: failed to load dconfig for idle exit"
+        qCWarning(logIndex) << "deepin-anything-index: failed to load dconfig for idle exit"
                       "timeout, using default" << kDefaultIdleExitTimeoutMinutes
                    << "minutes";
     }
 
     if (timeoutMinutes == 0) {
-        qInfo() << "deepin-anything-index: idle exit disabled (timeout = 0)";
+        qCInfo(logIndex) << "deepin-anything-index: idle exit disabled (timeout = 0)";
         return;
     }
 
@@ -70,7 +71,7 @@ void startIdleExitManager()
     g_idleTimer->setInterval(timeoutMinutes * 60 * 1000);
 
     QObject::connect(g_idleTimer, &QTimer::timeout, []() {
-        qInfo() << "deepin-anything-index: idle timeout reached,"
+        qCInfo(logIndex) << "deepin-anything-index: idle timeout reached,"
                    "exiting to release resources (D-Bus activation will"
                    "restart on next request)";
         unregisterIndexServices();

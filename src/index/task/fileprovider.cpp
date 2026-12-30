@@ -19,6 +19,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_USE_NAMESPACE
 
@@ -33,13 +34,13 @@ FileSystemProvider::FileSystemProvider(IndexProfile profile, const QString &root
         m_excludeMatcher.addPatterns(m_profile.filterPolicy().blacklistProvider());
     }
 
-    qInfo() << "[FileSystemProvider] Initialized with root path:" << rootPath
+    qCInfo(logIndex) << "[FileSystemProvider] Initialized with root path:" << rootPath
              << "blacklist patterns:" << m_excludeMatcher.patternCount();
 }
 
 void FileSystemProvider::traverse(TaskState &state, const FileHandler &handler)
 {
-    qInfo() << "[FileSystemProvider::traverse] Starting file system traversal from:" << m_rootPath;
+    qCInfo(logIndex) << "[FileSystemProvider::traverse] Starting file system traversal from:" << m_rootPath;
 
     // Refresh mount info so newly added network mounts are detected.
     NetworkMountDetector::instance().refresh();
@@ -54,7 +55,7 @@ void FileSystemProvider::traverse(TaskState &state, const FileHandler &handler)
 
     while (!dirQueue.isEmpty()) {
         if (!state.isRunning() || state.isPauseRequested()) {
-            qInfo() << "[FileSystemProvider::traverse] Traversal interrupted - running:" << state.isRunning()
+            qCInfo(logIndex) << "[FileSystemProvider::traverse] Traversal interrupted - running:" << state.isRunning()
                      << "pauseRequested:" << state.isPauseRequested();
             break;
         }
@@ -63,28 +64,28 @@ void FileSystemProvider::traverse(TaskState &state, const FileHandler &handler)
 
         // 检查是否应该跳过此目录
         if (IndexTraverseUtils::shouldSkipDirectory(currentPath)) {
-            qDebug() << "[FileSystemProvider::traverse] Skipping directory:" << currentPath;
+            qCDebug(logIndex) << "[FileSystemProvider::traverse] Skipping directory:" << currentPath;
             continue;
         }
 
         // 检查是否是系统目录或绑定目录
         if (!m_profile.isPathInScope(currentPath)) {
             if (bindPathTable.contains(currentPath)) {
-                qDebug() << "[FileSystemProvider::traverse] Skipping system/bind directory:" << currentPath;
+                qCDebug(logIndex) << "[FileSystemProvider::traverse] Skipping system/bind directory:" << currentPath;
                 continue;
             }
         }
 
         // 检查路径长度和深度限制
         if (currentPath.size() > FILENAME_MAX - 1 || currentPath.count('/') > 30) {
-            qWarning() << "[FileSystemProvider::traverse] Path too long or deep, skipping:" << currentPath
+            qCWarning(logIndex) << "[FileSystemProvider::traverse] Path too long or deep, skipping:" << currentPath
                         << "length:" << currentPath.size() << "depth:" << currentPath.count('/');
             continue;
         }
 
         // 检查目录是否已访问
         if (!IndexTraverseUtils::isValidDirectory(currentPath, visitedDirs)) {
-            qDebug() << "[FileSystemProvider::traverse] Directory already visited or invalid:" << currentPath;
+            qCDebug(logIndex) << "[FileSystemProvider::traverse] Directory already visited or invalid:" << currentPath;
             continue;
         }
 
@@ -96,7 +97,7 @@ void FileSystemProvider::traverse(TaskState &state, const FileHandler &handler)
 
         DIR *dir = opendir(currentPath.toStdString().c_str());
         if (!dir) {
-            qWarning() << "[FileSystemProvider::traverse] Failed to open directory:" << currentPath
+            qCWarning(logIndex) << "[FileSystemProvider::traverse] Failed to open directory:" << currentPath
                         << "error:" << strerror(errno);
             continue;
         }
@@ -107,7 +108,7 @@ void FileSystemProvider::traverse(TaskState &state, const FileHandler &handler)
         struct dirent *entry;
         while ((entry = readdir(dir))) {
             if (!state.isRunning() || state.isPauseRequested()) {
-                qInfo() << "[FileSystemProvider::traverse] Traversal interrupted during directory scan - pause:" << state.isPauseRequested();
+                qCInfo(logIndex) << "[FileSystemProvider::traverse] Traversal interrupted during directory scan - pause:" << state.isPauseRequested();
                 break;
             }
 
@@ -125,7 +126,7 @@ void FileSystemProvider::traverse(TaskState &state, const FileHandler &handler)
 
             struct stat st;
             if (lstat(fullPath.toStdString().c_str(), &st) == -1) {
-                qDebug() << "[FileSystemProvider::traverse] Failed to stat file:" << fullPath
+                qCDebug(logIndex) << "[FileSystemProvider::traverse] Failed to stat file:" << fullPath
                           << "error:" << strerror(errno);
                 continue;
             }
@@ -160,31 +161,31 @@ void FileSystemProvider::traverse(TaskState &state, const FileHandler &handler)
         }
     }
 
-    qInfo() << "[FileSystemProvider::traverse] Traversal completed - processed directories:" << processedDirs
+    qCInfo(logIndex) << "[FileSystemProvider::traverse] Traversal completed - processed directories:" << processedDirs
              << "files:" << processedFiles;
 }
 
 DirectFileListProvider::DirectFileListProvider(const dfmsearch::SearchResultList &files)
     : m_fileList(files)
 {
-    qInfo() << "[DirectFileListProvider] Initialized with" << files.size() << "files from search results";
+    qCInfo(logIndex) << "[DirectFileListProvider] Initialized with" << files.size() << "files from search results";
 }
 
 void DirectFileListProvider::traverse(TaskState &state, const FileHandler &handler)
 {
-    qInfo() << "[DirectFileListProvider::traverse] Processing" << m_fileList.size() << "files from direct list";
+    qCInfo(logIndex) << "[DirectFileListProvider::traverse] Processing" << m_fileList.size() << "files from direct list";
 
     int processedCount = 0;
     for (const auto &file : std::as_const(m_fileList)) {
         if (!state.isRunning() || state.isPauseRequested()) {
-            qInfo() << "[DirectFileListProvider::traverse] Processing interrupted after" << processedCount << "files - pause:" << state.isPauseRequested();
+            qCInfo(logIndex) << "[DirectFileListProvider::traverse] Processing interrupted after" << processedCount << "files - pause:" << state.isPauseRequested();
             break;
         }
         handler(file.path());
         processedCount++;
     }
 
-    qInfo() << "[DirectFileListProvider::traverse] Completed processing" << processedCount << "files";
+    qCInfo(logIndex) << "[DirectFileListProvider::traverse] Completed processing" << processedCount << "files";
 }
 
 qint64 DirectFileListProvider::totalCount()
@@ -211,20 +212,20 @@ MixedPathListProvider::MixedPathListProvider(IndexProfile profile, const QString
         m_excludeMatcher.addPatterns(m_profile.filterPolicy().blacklistProvider());
     }
 
-    qInfo() << "[MixedPathListProvider] Initialized with" << pathList.size() << "paths,"
+    qCInfo(logIndex) << "[MixedPathListProvider] Initialized with" << pathList.size() << "paths,"
              << "profile blacklist patterns:" << m_excludeMatcher.patternCount();
 }
 
 void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handler)
 {
-    qInfo() << "[MixedPathListProvider::traverse] Starting traversal of" << m_pathList.size() << "mixed paths";
+    qCInfo(logIndex) << "[MixedPathListProvider::traverse] Starting traversal of" << m_pathList.size() << "mixed paths";
 
     // Refresh mount info so newly added network mounts are detected.
     NetworkMountDetector::instance().refresh();
 
     // Default blacklisted directories
     QStringList defaultBlacklistedDirs = TextIndexConfig::instance().folderExcludeFilters();
-    qDebug() << "[MixedPathListProvider::traverse] Using blacklisted directories:" << defaultBlacklistedDirs;
+    qCDebug(logIndex) << "[MixedPathListProvider::traverse] Using blacklisted directories:" << defaultBlacklistedDirs;
 
     QSet<QString> processedFiles;   // 避免重复处理文件
     QSet<QString> visitedDirs;   // 避免目录循环引用
@@ -236,7 +237,7 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
 
     for (const auto &path : std::as_const(m_pathList)) {
         if (!state.isRunning() || state.isPauseRequested()) {
-            qInfo() << "[MixedPathListProvider::traverse] Initial processing interrupted - pause:" << state.isPauseRequested();
+            qCInfo(logIndex) << "[MixedPathListProvider::traverse] Initial processing interrupted - pause:" << state.isPauseRequested();
             break;
         }
 
@@ -244,7 +245,7 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
         // 与 FileSystemProvider 同构的隐藏条目过滤（防御事件之外来源的路径，
         // 如 DBus 手动触发）：策略命中的隐藏条目不建档、不入遍历队列
         if (m_profile.shouldSkipHiddenEntry(path)) {
-            qDebug() << "[MixedPathListProvider::traverse] Skipping hidden entry per profile policy:" << path;
+            qCDebug(logIndex) << "[MixedPathListProvider::traverse] Skipping hidden entry per profile policy:" << path;
             continue;
         }
 
@@ -265,7 +266,7 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
         }
 
         if (!fileInfo.exists()) {
-            qWarning() << "[MixedPathListProvider::traverse] Path does not exist:" << path;
+            qCWarning(logIndex) << "[MixedPathListProvider::traverse] Path does not exist:" << path;
             continue;
         }
 
@@ -279,10 +280,10 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
                     processedFiles.insert(path);
                     initialFiles++;
                 } else {
-                    qDebug() << "[MixedPathListProvider::traverse] Skipping duplicate file:" << path;
+                    qCDebug(logIndex) << "[MixedPathListProvider::traverse] Skipping duplicate file:" << path;
                 }
             } else {
-                qDebug() << "[MixedPathListProvider::traverse] Skipping invalid or out-of-scope file:" << path;
+                qCDebug(logIndex) << "[MixedPathListProvider::traverse] Skipping invalid or out-of-scope file:" << path;
             }
         } else if (fileInfo.isDir() && !fileInfo.isSymLink()) {
             // 检查目录是否在黑名单中（TextIndexConfig 目录名 + per-profile 黑名单路径）
@@ -290,7 +291,7 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
             QString dirName = fileInfo.fileName();
             if (defaultBlacklistedDirs.contains(dirName) || m_excludeMatcher.shouldExclude(path)) {
                 isBlacklisted = true;
-                qDebug() << "[MixedPathListProvider::traverse] Directory blacklisted:" << path;
+                qCDebug(logIndex) << "[MixedPathListProvider::traverse] Directory blacklisted:" << path;
             }
 
             // 只有不在黑名单中的目录才加入队列
@@ -307,7 +308,7 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
         }
     }
 
-    qInfo() << "[MixedPathListProvider::traverse] Initial processing completed - files:" << initialFiles
+    qCInfo(logIndex) << "[MixedPathListProvider::traverse] Initial processing completed - files:" << initialFiles
              << "directories queued:" << initialDirs;
 
     // 处理所有目录
@@ -318,7 +319,7 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
 
     while (!dirQueue.isEmpty()) {
         if (!state.isRunning() || state.isPauseRequested()) {
-            qInfo() << "[MixedPathListProvider::traverse] Directory traversal interrupted - pause:" << state.isPauseRequested();
+            qCInfo(logIndex) << "[MixedPathListProvider::traverse] Directory traversal interrupted - pause:" << state.isPauseRequested();
             break;
         }
 
@@ -326,20 +327,20 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
 
         // 检查是否是系统目录或绑定目录
         if (bindPathTable.contains(currentDir) || IndexTraverseUtils::shouldSkipDirectory(currentDir)) {
-            qDebug() << "[MixedPathListProvider::traverse] Skipping system/bind directory:" << currentDir;
+            qCDebug(logIndex) << "[MixedPathListProvider::traverse] Skipping system/bind directory:" << currentDir;
             continue;
         }
 
         // 检查路径长度和深度限制
         if (currentDir.size() > FILENAME_MAX - 1 || currentDir.count('/') > 30) {
-            qWarning() << "[MixedPathListProvider::traverse] Directory path too long or deep:" << currentDir
+            qCWarning(logIndex) << "[MixedPathListProvider::traverse] Directory path too long or deep:" << currentDir
                         << "length:" << currentDir.size() << "depth:" << currentDir.count('/');
             continue;
         }
 
         // 检查目录是否已访问
         if (!IndexTraverseUtils::isValidDirectory(currentDir, visitedDirs)) {
-            qDebug() << "[MixedPathListProvider::traverse] Directory already visited or invalid:" << currentDir;
+            qCDebug(logIndex) << "[MixedPathListProvider::traverse] Directory already visited or invalid:" << currentDir;
             continue;
         }
 
@@ -349,7 +350,7 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
 
         DIR *dir = opendir(currentDir.toStdString().c_str());
         if (!dir) {
-            qWarning() << "[MixedPathListProvider::traverse] Failed to open directory:" << currentDir
+            qCWarning(logIndex) << "[MixedPathListProvider::traverse] Failed to open directory:" << currentDir
                         << "error:" << strerror(errno);
             continue;
         }
@@ -360,7 +361,7 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
         struct dirent *entry;
         while ((entry = readdir(dir))) {
             if (!state.isRunning() || state.isPauseRequested()) {
-                qInfo() << "[MixedPathListProvider::traverse] Directory scan interrupted - pause:" << state.isPauseRequested();
+                qCInfo(logIndex) << "[MixedPathListProvider::traverse] Directory scan interrupted - pause:" << state.isPauseRequested();
                 break;
             }
 
@@ -370,7 +371,7 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
             QString entryName = QString::fromUtf8(entry->d_name);
             // 检查目录名是否在黑名单中（TextIndexConfig 目录名）
             if (defaultBlacklistedDirs.contains(entryName)) {
-                qDebug() << "[MixedPathListProvider::traverse] Skipping blacklisted entry:" << entryName;
+                qCDebug(logIndex) << "[MixedPathListProvider::traverse] Skipping blacklisted entry:" << entryName;
                 continue;
             }
 
@@ -383,7 +384,7 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
 
             struct stat st;
             if (lstat(fullPath.toStdString().c_str(), &st) == -1) {
-                qDebug() << "[MixedPathListProvider::traverse] Failed to stat entry:" << fullPath
+                qCDebug(logIndex) << "[MixedPathListProvider::traverse] Failed to stat entry:" << fullPath
                           << "error:" << strerror(errno);
                 continue;
             }
@@ -422,7 +423,7 @@ void MixedPathListProvider::traverse(TaskState &state, const FileHandler &handle
         }
     }
 
-    qInfo() << "[MixedPathListProvider::traverse] Traversal completed - processed directories:" << processedDirs
+    qCInfo(logIndex) << "[MixedPathListProvider::traverse] Traversal completed - processed directories:" << processedDirs
              << "additional files:" << additionalFiles << "total unique files:" << processedFiles.size()
              << "skipped files by extension:" << skippedFilesByExtension;
 }

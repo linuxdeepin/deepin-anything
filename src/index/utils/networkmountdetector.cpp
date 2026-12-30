@@ -12,6 +12,7 @@
 #include <libmount.h>
 
 #include <memory>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_BEGIN_NAMESPACE
 
@@ -116,7 +117,7 @@ void NetworkMountDetector::parseMountInfo()
 
     MntTablePtr table(mnt_new_table());
     if (!table || mnt_table_parse_mtab(table.get(), nullptr) < 0) {
-        qWarning() << "NetworkMountDetector: failed to parse mount table";
+        qCWarning(logIndex) << "NetworkMountDetector: failed to parse mount table";
         return;
     }
 
@@ -136,7 +137,7 @@ void NetworkMountDetector::parseMountInfo()
 
     m_networkMountPoints = std::move(mounts);
     if (!m_networkMountPoints.isEmpty())
-        qDebug() << "NetworkMountDetector: detected network mount points:" << m_networkMountPoints;
+        qCDebug(logIndex) << "NetworkMountDetector: detected network mount points:" << m_networkMountPoints;
 }
 
 bool NetworkMountDetector::isNetworkFilesystem(const char *fstype, const char *source)

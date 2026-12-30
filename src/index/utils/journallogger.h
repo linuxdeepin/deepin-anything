@@ -24,6 +24,7 @@ struct JournalEntry
     QByteArray file;         // "CODE_FILE=<path>"
     QByteArray line;         // "CODE_LINE=<n>"
     QByteArray funcName;     // bare function name (libsystemd adds CODE_FUNC=)
+    QByteArray category;     // "CODE_CATEGORY=<category>"
     QByteArray identifier;   // "SYSLOG_IDENTIFIER=<name>"
 };
 

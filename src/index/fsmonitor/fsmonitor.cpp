@@ -18,6 +18,7 @@
 #include <QTimer>
 #include <QCoreApplication>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 
 ANYTHING_INDEX_BEGIN_NAMESPACE
@@ -28,28 +29,28 @@ ANYTHING_INDEX_BEGIN_NAMESPACE
 //     FSMonitor::instance().setMaxResourceUsage(0.6);
 
 //     connect(&FSMonitor::instance(), &FSMonitor::fileCreated, this, [](const QString &path, const QString &name) {
-//         qDebug() << "File created:" << path << "/" << name;
+//         qCDebug(logIndex) << "File created:" << path << "/" << name;
 //     });
 //     connect(&FSMonitor::instance(), &FSMonitor::fileDeleted, this, [](const QString &path, const QString &name) {
-//         qDebug() << "File deleted:" << path << "/" << name;
+//         qCDebug(logIndex) << "File deleted:" << path << "/" << name;
 //     });
 //     connect(&FSMonitor::instance(), &FSMonitor::fileClosed, this, [](const QString &path, const QString &name) {
-//         qDebug() << "File closed:" << path << "/" << name;
+//         qCDebug(logIndex) << "File closed:" << path << "/" << name;
 //     });
 //     connect(&FSMonitor::instance(), &FSMonitor::fileMoved, this, [](const QString &fromPath, const QString &fromName, const QString &toPath, const QString &toName) {
-//         qDebug() << "File moved:"
+//         qCDebug(logIndex) << "File moved:"
 //                   << fromPath << "/" << fromName
 //                   << "->"
 //                   << toPath << "/" << toName;
 //     });
 //     connect(&FSMonitor::instance(), &FSMonitor::directoryCreated, this, [](const QString &path, const QString &name) {
-//         qDebug() << "File created:" << path << "/" << name;
+//         qCDebug(logIndex) << "File created:" << path << "/" << name;
 //     });
 //     connect(&FSMonitor::instance(), &FSMonitor::directoryDeleted, this, [](const QString &path, const QString &name) {
-//         qDebug() << "File deleted:" << path << "/" << name;
+//         qCDebug(logIndex) << "File deleted:" << path << "/" << name;
 //     });
 //     connect(&FSMonitor::instance(), &FSMonitor::directoryMoved, this, [](const QString &fromPath, const QString &fromName, const QString &toPath, const QString &toName) {
-//         qDebug() << "File moved:"
+//         qCDebug(logIndex) << "File moved:"
 //                   << fromPath << "/" << fromName
 //                   << "->"
 //                   << toPath << "/" << toName;
@@ -57,14 +58,14 @@ ANYTHING_INDEX_BEGIN_NAMESPACE
 
 //     if (FSMonitor::instance().initialize("/home/zhangs/Videos")) {
 //         if (FSMonitor::instance().start()) {
-//             qDebug() << "File monitoring started successfully";
-//             qDebug() << "Max watches available:" << FSMonitor::instance().maxAvailableWatchCount();
-//             qDebug() << "Current usage limit:" << FSMonitor::instance().maxResourceUsage() * 100 << "%";
+//             qCDebug(logIndex) << "File monitoring started successfully";
+//             qCDebug(logIndex) << "Max watches available:" << FSMonitor::instance().maxAvailableWatchCount();
+//             qCDebug(logIndex) << "Current usage limit:" << FSMonitor::instance().maxResourceUsage() * 100 << "%";
 //         } else {
-//             qWarning() << "Failed to start file monitoring";
+//             qCWarning(logIndex) << "Failed to start file monitoring";
 //         }
 //     } else {
-//         qWarning() << "Failed to initialize FSMonitor";
+//         qCWarning(logIndex) << "Failed to initialize FSMonitor";
 //     }
 // }
 
@@ -99,12 +100,12 @@ bool FSMonitorPrivate::init(const QStringList &rootPaths)
         if (QDir(absPath).exists()) {
             this->rootPaths.append(absPath);
         } else {
-            qWarning() << "FSMonitor: Root path does not exist:" << absPath;
+            qCWarning(logIndex) << "FSMonitor: Root path does not exist:" << absPath;
         }
     }
 
     if (this->rootPaths.isEmpty()) {
-        qWarning() << "FSMonitor: No valid root paths provided for initialization";
+        qCWarning(logIndex) << "FSMonitor: No valid root paths provided for initialization";
         return false;
     }
 
@@ -133,15 +134,15 @@ bool FSMonitorPrivate::init(const QStringList &rootPaths)
         // VfsMonitor handles all events including ACT_CLOSE_WRITE_FILE,
         // so InotifyFileSystemWatcher is not needed.
         setupVfsMonitorConnections();
-        qInfo() << "FSMonitor: Using vfs monitor mode (deepin-anything dispatcher)";
+        qCInfo(logIndex) << "FSMonitor: Using vfs monitor mode (deepin-anything dispatcher)";
     } else {
         // Inotify-only mode: create InotifyFileSystemWatcher for all events.
         watcher.reset(new InotifyFileSystemWatcher());
         setupWatcherConnections();
-        qInfo() << "FSMonitor: Using inotify-only mode (deepin-anything dispatcher not available)";
+        qCInfo(logIndex) << "FSMonitor: Using inotify-only mode (deepin-anything dispatcher not available)";
     }
 
-    qDebug() << "FSMonitor: Initialized with" << excludeMatcher.patternCount()
+    qCDebug(logIndex) << "FSMonitor: Initialized with" << excludeMatcher.patternCount()
               << "blacklist patterns";
 
     // Configure worker with exclusion logic:
@@ -152,21 +153,21 @@ bool FSMonitorPrivate::init(const QStringList &rootPaths)
     });
     worker->setMaxFastScanResults(getMaxUserWatches());
 
-    qInfo() << "FSMonitor: Initialized successfully with" << this->rootPaths.size() << "root paths";
+    qCInfo(logIndex) << "FSMonitor: Initialized successfully with" << this->rootPaths.size() << "root paths";
     return true;
 }
 
 bool FSMonitorPrivate::startMonitoring()
 {
     if (active) {
-        qInfo() << "FSMonitor: Monitoring already active, ignoring start request";
+        qCInfo(logIndex) << "FSMonitor: Monitoring already active, ignoring start request";
         return true;
     }
 
     // Determine system limits for inotify watches
     maxWatches = getMaxUserWatches();
     if (maxWatches <= 0) {
-        qWarning() << "FSMonitor: Failed to determine system max watches, using default of 8192";
+        qCWarning(logIndex) << "FSMonitor: Failed to determine system max watches, using default of 8192";
         maxWatches = 8192;
     }
 
@@ -175,8 +176,8 @@ bool FSMonitorPrivate::startMonitoring()
     watchedDirectories.clear();
 
     if (vfsMonitorAvailable) {
-        qInfo() << "FSMonitor: VfsMonitor active, skipping inotify directory watch setup";
-        qInfo() << "FSMonitor: Started monitoring with max watches:" << maxWatches
+        qCInfo(logIndex) << "FSMonitor: VfsMonitor active, skipping inotify directory watch setup";
+        qCInfo(logIndex) << "FSMonitor: Started monitoring with max watches:" << maxWatches
                  << "usage limit:" << (maxUsagePercentage * 100) << "%";
         return true;
     }
@@ -188,14 +189,14 @@ bool FSMonitorPrivate::startMonitoring()
 
     // Try fast directory scan first if enabled
     if (useFastScan) {
-        qInfo() << "FSMonitor: Attempting fast directory scan";
+        qCInfo(logIndex) << "FSMonitor: Attempting fast directory scan";
         QMetaObject::invokeMethod(worker, "tryFastDirectoryScan",
                                   Qt::QueuedConnection);
     } else {
         travelRootDirectories();
     }
 
-    qInfo() << "FSMonitor: Started monitoring with max watches:" << maxWatches
+    qCInfo(logIndex) << "FSMonitor: Started monitoring with max watches:" << maxWatches
              << "usage limit:" << (maxUsagePercentage * 100) << "%";
 
     return true;
@@ -215,7 +216,7 @@ void FSMonitorPrivate::stopMonitoring()
         watchedDirectories.clear();
     }
 
-    qInfo() << "FSMonitor: Stopped all monitoring";
+    qCInfo(logIndex) << "FSMonitor: Stopped all monitoring";
 }
 
 void FSMonitorPrivate::travelRootDirectories()
@@ -325,7 +326,7 @@ bool FSMonitorPrivate::shouldExcludePath(const QString &path) const
     // 跳过网络挂载点（NFS、CIFS、curlftpfs 等），避免 inotify 监控
     // 网络文件系统导致性能问题和不可预期的行为。
     if (NetworkMountDetector::instance().isNetworkPath(path)) {
-        qDebug() << "FSMonitor: Excluding network mount:" << path;
+        qCDebug(logIndex) << "FSMonitor: Excluding network mount:" << path;
         return true;
     }
 
@@ -341,7 +342,7 @@ bool FSMonitorPrivate::shouldExcludePath(const QString &path) const
     // // Check if path is on external mount
     // // Note: Block devices allowed to be mounted via udisks
     // if (!DevProxyMng->isFileOfExternalBlockMounts(path) && isExternalMount(path)) {
-    //     qDebug() << "FSMonitor: Excluding external mount:" << path;
+    //     qCDebug(logIndex) << "FSMonitor: Excluding external mount:" << path;
     //     return true;
     // }
 
@@ -381,7 +382,7 @@ bool FSMonitorPrivate::addWatchForDirectory(const QString &path)
 
     // Check if we're within watch limits
     if (!isWithinWatchLimit()) {
-        qWarning() << "FSMonitor: Watch limit reached (" << watchedDirectories.size()
+        qCWarning(logIndex) << "FSMonitor: Watch limit reached (" << watchedDirectories.size()
                     << "/" << maxWatches << "), cannot add directory:" << path;
         Q_EMIT q_ptr->resourceLimitReached(watchedDirectories.size(), maxWatches);
         return false;
@@ -390,11 +391,11 @@ bool FSMonitorPrivate::addWatchForDirectory(const QString &path)
     // Add to watcher
     if (watcher && watcher->addPath(path)) {
         watchedDirectories.insert(path);
-        //   qDebug() << "FSMonitor: Added watch for directory:" << path;
+        //   qCDebug(logIndex) << "FSMonitor: Added watch for directory:" << path;
         return true;
     }
 
-    qWarning() << "FSMonitor: Failed to add watch for directory:" << path;
+    qCWarning(logIndex) << "FSMonitor: Failed to add watch for directory:" << path;
     return false;
 }
 
@@ -408,7 +409,7 @@ void FSMonitorPrivate::removeWatchForDirectory(const QString &path)
         if (watcher)
             watcher->removePath(path);
         watchedDirectories.remove(path);
-        qDebug() << "FSMonitor: Removed watch for directory:" << path;
+        qCDebug(logIndex) << "FSMonitor: Removed watch for directory:" << path;
     }
 }
 
@@ -485,7 +486,7 @@ void FSMonitorPrivate::setupVfsMonitorConnections()
 
     QObject::connect(vfsWatcher.data(), &VfsMonitorFileSystemWatcher::directoryMoved,
                      q_ptr, [this](const QString &fromPath, const QString &fromName, const QString &toPath, const QString &toName) {
-                         qDebug() << "FSMonitor: Directory moved (vfs):" << fromPath << "/" << fromName
+                         qCDebug(logIndex) << "FSMonitor: Directory moved (vfs):" << fromPath << "/" << fromName
                                    << "->" << toPath << "/" << toName;
 
                          Q_EMIT q_ptr->directoryMoved(fromPath, fromName, toPath, toName);
@@ -495,7 +496,7 @@ void FSMonitorPrivate::setupVfsMonitorConnections()
     // replayed — surface them so runtimes schedule a compensating update.
     QObject::connect(vfsWatcher.data(), &VfsMonitorFileSystemWatcher::eventsLost,
                      q_ptr, [this]() {
-                         qWarning() << "FSMonitor: vfs monitor lost filesystem events, recovery update required";
+                         qCWarning(logIndex) << "FSMonitor: vfs monitor lost filesystem events, recovery update required";
                          Q_EMIT q_ptr->eventsLost();
                      });
 }
@@ -565,7 +566,7 @@ void FSMonitorPrivate::handleFileMoved(const QString &fromPath, const QString &f
 
     if (watchedDirectories.contains(fromFullPath)) {
         // It was a watched directory that was moved
-        qDebug() << "FSMonitor: Directory moved:" << fromPath << "/" << fromName
+        qCDebug(logIndex) << "FSMonitor: Directory moved:" << fromPath << "/" << fromName
                   << "->" << toPath << "/" << toName;
 
         Q_EMIT q_ptr->directoryMoved(fromPath, fromName, toPath, toName);
@@ -579,7 +580,7 @@ void FSMonitorPrivate::handleFileMoved(const QString &fromPath, const QString &f
         }
     } else {
         // Regular file moved
-        qDebug() << "FSMonitor: File moved:" << fromPath << "/" << fromName
+        qCDebug(logIndex) << "FSMonitor: File moved:" << fromPath << "/" << fromName
                   << "->" << toPath << "/" << toName;
 
         Q_EMIT q_ptr->fileMoved(fromPath, fromName, toPath, toName);
@@ -598,9 +599,9 @@ bool FSMonitorPrivate::isDirectory(const QString &path, const QString &name) con
 void FSMonitorPrivate::handleFastScanCompleted(bool success)
 {
     if (success) {
-        qDebug() << "FSMonitor: Fast directory scan completed successfully";
+        qCDebug(logIndex) << "FSMonitor: Fast directory scan completed successfully";
     } else {
-        qWarning() << "FSMonitor: Fast directory scan failed, continuing with traditional scan";
+        qCWarning(logIndex) << "FSMonitor: Fast directory scan failed, continuing with traditional scan";
         travelRootDirectories();
     }
 }
@@ -612,11 +613,11 @@ void FSMonitorPrivate::handleDirectoriesBatch(const QStringList &paths)
     }
 
     if (vfsMonitorAvailable || !watcher) {
-        qDebug() << "FSMonitor: Ignoring directory watch batch in vfs mode, size:" << paths.size();
+        qCDebug(logIndex) << "FSMonitor: Ignoring directory watch batch in vfs mode, size:" << paths.size();
         return;
     }
 
-    qDebug() << "FSMonitor: Received batch of" << paths.size() << "directories to watch";
+    qCDebug(logIndex) << "FSMonitor: Received batch of" << paths.size() << "directories to watch";
 
     int addedCount = 0;
     int skipCount = 0;
@@ -626,7 +627,7 @@ void FSMonitorPrivate::handleDirectoriesBatch(const QStringList &paths)
     for (const QString &path : paths) {
         // Check if resource limit has been reached - early exit to avoid processing remaining paths
         if (!isWithinWatchLimit()) {
-            qWarning() << "FSMonitor: Watch limit reached (" << watchedDirectories.size()
+            qCWarning(logIndex) << "FSMonitor: Watch limit reached (" << watchedDirectories.size()
                         << "/" << maxWatches << "), stopping batch processing";
             Q_EMIT q_ptr->resourceLimitReached(watchedDirectories.size(), maxWatches);
             break;
@@ -639,7 +640,7 @@ void FSMonitorPrivate::handleDirectoriesBatch(const QStringList &paths)
                 watchedDirectories.insert(path);
                 addedCount++;
             } else {
-                qWarning() << "FSMonitor: Failed to add directory watch:" << path;
+                qCWarning(logIndex) << "FSMonitor: Failed to add directory watch:" << path;
                 failCount++;
             }
         } else {
@@ -647,7 +648,7 @@ void FSMonitorPrivate::handleDirectoriesBatch(const QStringList &paths)
         }
     }
 
-    qDebug() << "FSMonitor: Batch processing complete - added:" << addedCount
+    qCDebug(logIndex) << "FSMonitor: Batch processing complete - added:" << addedCount
               << "skipped:" << skipCount
               << "failed:" << failCount
               << "total watching:" << watchedDirectories.size();
@@ -749,7 +750,7 @@ void FSMonitor::setUseFastScan(bool enable)
     Q_D(FSMonitor);
 
     if (d->active) {
-        qWarning() << "FSMonitor: Cannot change fast scan setting while monitor is active";
+        qCWarning(logIndex) << "FSMonitor: Cannot change fast scan setting while monitor is active";
         return;
     }
 

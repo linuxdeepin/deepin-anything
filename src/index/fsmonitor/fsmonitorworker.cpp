@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 DFM_SEARCH_USE_NS
 
@@ -84,11 +85,11 @@ void FSMonitorWorker::tryFastDirectoryScan()
 {
     // Only allow one fast scan at a time
     if (fastScanInProgress) {
-        qWarning() << "FSMonitorWorker: Fast directory scan already in progress, ignoring request";
+        qCWarning(logIndex) << "FSMonitorWorker: Fast directory scan already in progress, ignoring request";
         return;
     }
 
-    qInfo() << "FSMonitorWorker: Starting fast directory scan (CLI-preferred)";
+    qCInfo(logIndex) << "FSMonitorWorker: Starting fast directory scan (CLI-preferred)";
     fastScanInProgress = true;
 
     // Capture by value to avoid accessing destroyed object
@@ -104,14 +105,14 @@ void FSMonitorWorker::tryFastDirectoryScan()
         // 上次 commit 之后新建的目录不在索引中，其 watch 缺口由全量任务对账，
         // 此处接受该近似以换取启动性能。
         if (!IndexUtility::isFileNameIndexUsableAsDataSource()) {
-            qWarning() << "FSMonitorWorker: Cannot use fast directory scan, filename index not usable as data source";
+            qCWarning(logIndex) << "FSMonitorWorker: Cannot use fast directory scan, filename index not usable as data source";
             return {};
         }
 
         // Prefer CLI process; fallback to SearchEngine API on failure
         QStringList directories = fetchDirectoriesViaCli();
         if (directories.isEmpty()) {
-            qInfo() << "FSMonitorWorker: CLI scan empty/failed, falling back to SearchEngine API";
+            qCInfo(logIndex) << "FSMonitorWorker: CLI scan empty/failed, falling back to SearchEngine API";
             directories = fetchDirectoriesViaApi();
         }
 
@@ -183,7 +184,7 @@ QStringList FSMonitorWorker::fetchDirectoriesViaApi()
         directories << dir.path();
     }
 
-    qInfo() << "FSMonitorWorker: API scan found" << directories.size() << "directories";
+    qCInfo(logIndex) << "FSMonitorWorker: API scan found" << directories.size() << "directories";
     return directories;
 }
 
@@ -194,7 +195,7 @@ void FSMonitorWorker::handleFastScanResult()
 
     if (success) {
         // Fast scan succeeded
-        qInfo() << "FSMonitorWorker: Fast directory scan succeeded, found" << directories.size() << "directories";
+        qCInfo(logIndex) << "FSMonitorWorker: Fast directory scan succeeded, found" << directories.size() << "directories";
 
         // Emit directories in batches to avoid overwhelming the main thread
         const int kBatchSize = 200;
@@ -205,7 +206,7 @@ void FSMonitorWorker::handleFastScanResult()
         }
     } else {
         // Fast scan failed
-        qInfo() << "FSMonitorWorker: Fast directory scan failed, system will fall back to traditional scanning";
+        qCInfo(logIndex) << "FSMonitorWorker: Fast directory scan failed, system will fall back to traditional scanning";
     }
 
     // Reset flag and signal completion

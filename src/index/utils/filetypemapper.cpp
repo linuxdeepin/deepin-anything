@@ -10,6 +10,7 @@
 
 #include <memory>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 DCORE_USE_NAMESPACE
 ANYTHING_INDEX_BEGIN_NAMESPACE
@@ -53,7 +54,7 @@ void FileTypeMapper::loadMappings()
     // 静态单例构造期间执行，此时无事件循环，deferred delete 不会执行导致泄漏。
     const std::unique_ptr<DConfig> dconfig(DConfig::create("org.deepin.anything", "org.deepin.anything"));
     if (!dconfig || !dconfig->isValid()) {
-        qWarning() << "FileTypeMapper: Failed to load org.deepin.anything dconfig";
+        qCWarning(logIndex) << "FileTypeMapper: Failed to load org.deepin.anything dconfig";
         return;
     }
 
@@ -80,7 +81,7 @@ void FileTypeMapper::loadMappings()
         }
     }
 
-    qInfo() << "FileTypeMapper: Loaded" << m_extToType.size() << "extension mappings";
+    qCInfo(logIndex) << "FileTypeMapper: Loaded" << m_extToType.size() << "extension mappings";
 }
 
 QString FileTypeMapper::fileTypeForExtension(const QString &ext) const

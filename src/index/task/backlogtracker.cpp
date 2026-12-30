@@ -10,6 +10,7 @@
 
 #include <memory>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_USE_NAMESPACE
 DCORE_USE_NAMESPACE
@@ -42,10 +43,10 @@ void FilenameBacklogTracker::update(qint64 queuedWork, qint64 runningWork, bool 
     const bool exceeded = m_stateStore->isBacklogExceeded();
     if (!exceeded && pending >= threshold()) {
         m_stateStore->setBacklogExceeded(true);
-        qInfo() << "[FilenameBacklogTracker] Backlog exceeded threshold:" << pending;
+        qCInfo(logIndex) << "[FilenameBacklogTracker] Backlog exceeded threshold:" << pending;
     } else if (exceeded && pending == 0 && !hasRunningTask) {
         m_stateStore->setBacklogExceeded(false);
-        qInfo() << "[FilenameBacklogTracker] Backlog drained";
+        qCInfo(logIndex) << "[FilenameBacklogTracker] Backlog drained";
     }
 }
 

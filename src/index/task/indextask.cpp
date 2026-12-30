@@ -13,6 +13,7 @@
 #include <QDebug>
 #include <QThread>
 #include <QCoreApplication>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_USE_NAMESPACE
 using namespace Lucene;
@@ -20,7 +21,7 @@ using namespace Lucene;
 IndexTask::IndexTask(Type type, const QString &path, TaskHandler handler, QObject *parent)
     : QObject(parent), m_type(type), m_path(path), m_handler(handler)
 {
-    qInfo() << "[IndexTask] Created new task - type:" << static_cast<int>(type) << "path:" << path;
+    qCInfo(logIndex) << "[IndexTask] Created new task - type:" << static_cast<int>(type) << "path:" << path;
 
     // 连接进度通知
     connect(ProgressNotifier::instance(), &ProgressNotifier::progressChanged,
@@ -29,7 +30,7 @@ IndexTask::IndexTask(Type type, const QString &path, TaskHandler handler, QObjec
 
 IndexTask::~IndexTask()
 {
-    qDebug() << "[IndexTask] Destroying task for path:" << m_path;
+    qCDebug(logIndex) << "[IndexTask] Destroying task for path:" << m_path;
     disconnect(ProgressNotifier::instance(), &ProgressNotifier::progressChanged,
                this, &IndexTask::onProgressChanged);
 }
@@ -40,7 +41,7 @@ void IndexTask::onProgressChanged(qint64 count, qint64 total)
         // 避免在高频进度更新中打印过多日志，只在特定条件下打印
         static qint64 lastLoggedCount = 0;
         if (count == 0 || total == 0 || count == total || (count - lastLoggedCount) >= 1000) {
-            qDebug() << "[IndexTask::onProgressChanged] Task progress - type:" << static_cast<int>(m_type)
+            qCDebug(logIndex) << "[IndexTask::onProgressChanged] Task progress - type:" << static_cast<int>(m_type)
                       << "processed:" << count << "total:" << total;
             lastLoggedCount = count;
         }
@@ -55,18 +56,18 @@ void IndexTask::applyResourcePolicy()
     case Grade::Medium:
     case Grade::Heavy: {
         int limit = TextIndexConfig::instance().cpuUsageLimitPercent();
-        qDebug() << "[IndexTask::applyResourcePolicy] Acquiring CPU quota:" << limit
+        qCDebug(logIndex) << "[IndexTask::applyResourcePolicy] Acquiring CPU quota:" << limit
                   << "% for grade:" << static_cast<int>(m_grade) << "service:" << Defines::kIndexSystemdUnitName;
         SystemdCpuUtils::acquireCpuQuota(Defines::kIndexSystemdUnitName, limit);
         break;
     }
     case Grade::Manual: {
-        qInfo() << "[IndexTask::applyResourcePolicy] Manual grade - resetting CPU quota for service:" << Defines::kIndexSystemdUnitName;
+        qCInfo(logIndex) << "[IndexTask::applyResourcePolicy] Manual grade - resetting CPU quota for service:" << Defines::kIndexSystemdUnitName;
         SystemdCpuUtils::manualTaskCpuQuota(Defines::kIndexSystemdUnitName);
         break;
     }
     default:
-        qWarning() << "[IndexTask::applyResourcePolicy] Unknown grade:" << static_cast<int>(m_grade);
+        qCWarning(logIndex) << "[IndexTask::applyResourcePolicy] Unknown grade:" << static_cast<int>(m_grade);
         break;
     }
 }
@@ -77,11 +78,11 @@ void IndexTask::releaseResourcePolicy()
     case Grade::Light:
     case Grade::Medium:
     case Grade::Heavy:
-        qDebug() << "[IndexTask::releaseResourcePolicy] Releasing CPU quota for grade:" << static_cast<int>(m_grade);
+        qCDebug(logIndex) << "[IndexTask::releaseResourcePolicy] Releasing CPU quota for grade:" << static_cast<int>(m_grade);
         SystemdCpuUtils::releaseCpuQuota(Defines::kIndexSystemdUnitName);
         break;
     case Grade::Manual:
-        qDebug() << "[IndexTask::releaseResourcePolicy] Manual grade - resetting CPU quota";
+        qCDebug(logIndex) << "[IndexTask::releaseResourcePolicy] Manual grade - resetting CPU quota";
         SystemdCpuUtils::manualTaskCpuQuota(Defines::kIndexSystemdUnitName);
         break;
     default:
@@ -92,18 +93,18 @@ void IndexTask::releaseResourcePolicy()
 void IndexTask::start()
 {
     if (m_state.isRunning()) {
-        qWarning() << "[IndexTask::start] Task already running, ignoring start request - path:" << m_path;
+        qCWarning(logIndex) << "[IndexTask::start] Task already running, ignoring start request - path:" << m_path;
         return;
     }
 
-    qInfo() << "[IndexTask::start] Starting task - type:" << static_cast<int>(m_type)
+    qCInfo(logIndex) << "[IndexTask::start] Starting task - type:" << static_cast<int>(m_type)
              << "path:" << m_path;
 
     m_state.start();
     m_status = Status::Running;
 
     Q_ASSERT(QThread::currentThread() != QCoreApplication::instance()->thread());
-    qDebug() << "[IndexTask::start] Task executing in worker thread:" << QThread::currentThread()
+    qCDebug(logIndex) << "[IndexTask::start] Task executing in worker thread:" << QThread::currentThread()
               << "main thread:" << QCoreApplication::instance()->thread();
 
     doTask();
@@ -111,13 +112,13 @@ void IndexTask::start()
 
 void IndexTask::stop()
 {
-    qInfo() << "[IndexTask::stop] Stopping task - type:" << static_cast<int>(m_type) << "path:" << m_path;
+    qCInfo(logIndex) << "[IndexTask::stop] Stopping task - type:" << static_cast<int>(m_type) << "path:" << m_path;
     m_state.stop();
 }
 
 void IndexTask::requestPause()
 {
-    qInfo() << "[IndexTask::requestPause] Requesting pause - type:" << static_cast<int>(m_type) << "path:" << m_path;
+    qCInfo(logIndex) << "[IndexTask::requestPause] Requesting pause - type:" << static_cast<int>(m_type) << "path:" << m_path;
     m_state.requestPause();
 }
 
@@ -149,7 +150,7 @@ IndexTask::Grade IndexTask::grade() const
 void IndexTask::setGrade(Grade grade)
 {
     m_grade = grade;
-    qInfo() << "[IndexTask::setGrade] Grade set to:" << static_cast<int>(grade) << "for path:" << m_path;
+    qCInfo(logIndex) << "[IndexTask::setGrade] Grade set to:" << static_cast<int>(grade) << "for path:" << m_path;
 }
 
 bool IndexTask::forceBypass() const
@@ -170,7 +171,7 @@ bool IndexTask::isIndexCorrupted() const
 void IndexTask::setIndexCorrupted(bool corrupted)
 {
     if (m_indexCorrupted != corrupted) {
-        qWarning() << "[IndexTask::setIndexCorrupted] Index corruption status changed to:" << corrupted
+        qCWarning(logIndex) << "[IndexTask::setIndexCorrupted] Index corruption status changed to:" << corrupted
                     << "for path:" << m_path;
         m_indexCorrupted = corrupted;
     }
@@ -178,7 +179,7 @@ void IndexTask::setIndexCorrupted(bool corrupted)
 
 void IndexTask::doTask()
 {
-    qInfo() << "[IndexTask::doTask] Executing task handler - type:" << static_cast<int>(m_type)
+    qCInfo(logIndex) << "[IndexTask::doTask] Executing task handler - type:" << static_cast<int>(m_type)
              << "path:" << m_path << "grade:" << static_cast<int>(m_grade);
 
     HandlerResult result { false, false };
@@ -191,35 +192,35 @@ void IndexTask::doTask()
             applyResourcePolicy();
             resourcePolicyApplied = true;
 
-            qDebug() << "[IndexTask::doTask] Invoking task handler for path:" << m_path;
+            qCDebug(logIndex) << "[IndexTask::doTask] Invoking task handler for path:" << m_path;
             result = m_handler(m_path, m_state);
 
             if (m_state.isPauseRequested() && !result.success) {
                 result.paused = true;
-                qInfo() << "[IndexTask::doTask] Task paused by request - path:" << m_path;
+                qCInfo(logIndex) << "[IndexTask::doTask] Task paused by request - path:" << m_path;
             } else if (result.fatal) {
-                qCritical() << "[IndexTask::doTask] Task handler reported fatal error - path:" << m_path;
+                qCCritical(logIndex) << "[IndexTask::doTask] Task handler reported fatal error - path:" << m_path;
                 setIndexCorrupted(true);
             } else if (!result.success) {
-                qWarning() << "[IndexTask::doTask] Task handler failed - path:" << m_path;
+                qCWarning(logIndex) << "[IndexTask::doTask] Task handler failed - path:" << m_path;
             } else {
-                qDebug() << "[IndexTask::doTask] Task handler completed successfully - path:" << m_path;
+                qCDebug(logIndex) << "[IndexTask::doTask] Task handler completed successfully - path:" << m_path;
             }
         } catch (const LuceneException &e) {
-            qCritical() << "[IndexTask::doTask] Lucene exception caught, index corrupted - path:" << m_path
+            qCCritical(logIndex) << "[IndexTask::doTask] Lucene exception caught, index corrupted - path:" << m_path
                          << "error:" << QString::fromStdWString(e.getError());
             setIndexCorrupted(true);
             result.success = false;
         } catch (const std::exception &e) {
-            qCritical() << "[IndexTask::doTask] Standard exception caught - path:" << m_path
+            qCCritical(logIndex) << "[IndexTask::doTask] Standard exception caught - path:" << m_path
                          << "error:" << e.what();
             result.success = false;
         } catch (...) {
-            qCritical() << "[IndexTask::doTask] Unknown exception caught - path:" << m_path;
+            qCCritical(logIndex) << "[IndexTask::doTask] Unknown exception caught - path:" << m_path;
             result.success = false;
         }
     } else {
-        qCritical() << "[IndexTask::doTask] No task handler provided - path:" << m_path;
+        qCCritical(logIndex) << "[IndexTask::doTask] No task handler provided - path:" << m_path;
     }
 
     if (resourcePolicyApplied) {
@@ -234,10 +235,10 @@ void IndexTask::doTask()
         m_status = result.success ? Status::Finished : Status::Failed;
 
         if (result.success) {
-            qDebug() << "[IndexTask::doTask] Task completed successfully - type:" << static_cast<int>(m_type)
+            qCDebug(logIndex) << "[IndexTask::doTask] Task completed successfully - type:" << static_cast<int>(m_type)
                       << "path:" << m_path;
         } else {
-            qWarning() << "[IndexTask::doTask] Task failed - type:" << static_cast<int>(m_type)
+            qCWarning(logIndex) << "[IndexTask::doTask] Task failed - type:" << static_cast<int>(m_type)
                         << "path:" << m_path << "corrupted:" << m_indexCorrupted;
         }
 

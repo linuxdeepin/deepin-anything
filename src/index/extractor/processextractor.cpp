@@ -11,6 +11,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_BEGIN_NAMESPACE
 
@@ -54,7 +55,7 @@ QStringList processNameArguments(const QString &processName)
 
     const QByteArray utf8 = processName.toUtf8();
     if (utf8.size() > kMaxCommLength) {
-        qWarning() << "ProcessExtractor: process name exceeds" << kMaxCommLength
+        qCWarning(logIndex) << "ProcessExtractor: process name exceeds" << kMaxCommLength
                    << "bytes, keeping default name:" << processName;
         return {};
     }
@@ -80,7 +81,7 @@ public:
                         return;
                     }
 
-                    qDebug() << "ProcessExtractorProxy: extraction finished for:" << path
+                    qCDebug(logIndex) << "ProcessExtractorProxy: extraction finished for:" << path
                               << "size:" << data.size();
                     finishActiveExtraction({ true, QString::fromUtf8(data).trimmed(), QString() });
                 });
@@ -91,7 +92,7 @@ public:
                         return;
                     }
 
-                    qWarning() << "ProcessExtractorProxy: extraction failed for:" << path
+                    qCWarning(logIndex) << "ProcessExtractorProxy: extraction failed for:" << path
                                 << "error:" << error;
                     finishActiveExtraction({ false, QString(), error });
                 });
@@ -103,12 +104,12 @@ public:
                     }
 
                     if (!m_activeExtraction) {
-                        qWarning() << "ProcessExtractorProxy: extractor reported error without active request:"
+                        qCWarning(logIndex) << "ProcessExtractorProxy: extractor reported error without active request:"
                                     << error;
                         return;
                     }
 
-                    qWarning() << "ProcessExtractorProxy: extractor error for:"
+                    qCWarning(logIndex) << "ProcessExtractorProxy: extractor error for:"
                                 << m_activeExtraction->filePath << "error:" << error;
                     stopPipe();
                     finishActiveExtraction({ false, QString(), error });
@@ -120,12 +121,12 @@ public:
             }
 
             if (!m_activeExtraction) {
-                qWarning() << "ProcessExtractorProxy: extractor process crashed without active request";
+                qCWarning(logIndex) << "ProcessExtractorProxy: extractor process crashed without active request";
                 stopPipe();
                 return;
             }
 
-            qWarning() << "ProcessExtractorProxy: extractor process crashed during request for:"
+            qCWarning(logIndex) << "ProcessExtractorProxy: extractor process crashed during request for:"
                         << m_activeExtraction->filePath;
             stopPipe();
             finishActiveExtraction({ false, QString(), QStringLiteral("Extractor process crashed") });
@@ -141,7 +142,7 @@ public:
                         return;
                     }
 
-                    qWarning() << "ProcessExtractorProxy: extractor process finished unexpectedly during request for:"
+                    qCWarning(logIndex) << "ProcessExtractorProxy: extractor process finished unexpectedly during request for:"
                                 << m_activeExtraction->filePath << "exitCode:" << exitCode
                                 << "exitStatus:" << exitStatus;
                     stopPipe();
@@ -153,14 +154,14 @@ public:
                 return;
             }
 
-            qWarning() << "ProcessExtractorProxy: request timed out for:" << m_activeExtraction->filePath;
+            qCWarning(logIndex) << "ProcessExtractorProxy: request timed out for:" << m_activeExtraction->filePath;
             stopPipe();
             finishActiveExtraction({ false, QString(), QStringLiteral("Extractor request timed out") });
         });
 
         connect(&m_idleShutdownTimer, &QTimer::timeout, this, [this]() {
             if (!m_activeExtraction) {
-                qInfo() << "ProcessExtractorProxy: stopping idle extractor process after timeout";
+                qCInfo(logIndex) << "ProcessExtractorProxy: stopping idle extractor process after timeout";
                 stopPipe();
             }
         });
@@ -172,7 +173,7 @@ public:
         Q_UNUSED(maxBytes)
 
         if (m_activeExtraction) {
-            qWarning() << "ProcessExtractorProxy: received overlapping extract request for:" << filePath;
+            qCWarning(logIndex) << "ProcessExtractorProxy: received overlapping extract request for:" << filePath;
             return { false, QString(), QStringLiteral("Extractor is busy processing another file") };
         }
 
@@ -190,7 +191,7 @@ public:
 
         m_requestTimeoutTimer.start(kExtractorRequestTimeoutMs);
         if (!m_pipe->extractBatch({ filePath })) {
-            qWarning() << "ProcessExtractorProxy: failed to send extractor request for:" << filePath;
+            qCWarning(logIndex) << "ProcessExtractorProxy: failed to send extractor request for:" << filePath;
             stopPipe();
             finishActiveExtraction({ false, QString(), QStringLiteral("Failed to send extractor request") });
         }
@@ -228,16 +229,16 @@ private:
         }
 
         if (m_extractorPath.isEmpty()) {
-            qCritical() << "ProcessExtractorProxy: extractor path is empty";
+            qCCritical(logIndex) << "ProcessExtractorProxy: extractor path is empty";
             return false;
         }
 
         if (!m_pipe->start(m_extractorPath, QString(), processNameArguments(m_processName))) {
-            qCritical() << "ProcessExtractorProxy: failed to start extractor process";
+            qCCritical(logIndex) << "ProcessExtractorProxy: failed to start extractor process";
             return false;
         }
 
-        qInfo() << "ProcessExtractorProxy: extractor process started, pid:" << m_pipe->processId();
+        qCInfo(logIndex) << "ProcessExtractorProxy: extractor process started, pid:" << m_pipe->processId();
         return true;
     }
 
@@ -273,7 +274,7 @@ private:
         }
 
         m_stoppingPipe = true;
-        qInfo() << "ProcessExtractorProxy: stopping extractor process";
+        qCInfo(logIndex) << "ProcessExtractorProxy: stopping extractor process";
         m_pipe->stop();
         m_stoppingPipe = false;
     }
@@ -316,7 +317,7 @@ IndexExtractionResult invokeProxyExtract(ProcessExtractorProxy *proxy, const QSt
             Qt::BlockingQueuedConnection);
 
     if (!invoked) {
-        qCritical() << "ProcessExtractor::extract: failed to invoke extractor request for:" << filePath;
+        qCCritical(logIndex) << "ProcessExtractor::extract: failed to invoke extractor request for:" << filePath;
         return { false, QString(), QStringLiteral("Failed to invoke extractor request") };
     }
 
@@ -339,7 +340,7 @@ ProcessExtractor::~ProcessExtractor()
 IndexExtractionResult ProcessExtractor::extract(const QString &filePath, size_t maxBytes) const
 {
     if (!d->proxy) {
-        qCritical() << "ProcessExtractor::extract: extractor proxy is unavailable for:" << filePath;
+        qCCritical(logIndex) << "ProcessExtractor::extract: extractor proxy is unavailable for:" << filePath;
         return { false, QString(), QStringLiteral("Extractor proxy is unavailable") };
     }
 

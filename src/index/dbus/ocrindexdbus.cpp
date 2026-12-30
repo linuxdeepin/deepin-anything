@@ -10,6 +10,7 @@
 #include <QDir>
 #include <QDBusConnection>
 #include <QDebug>
+#include "utils/loggerrules.h"
 
 ANYTHING_INDEX_USE_NAMESPACE
 
@@ -43,7 +44,7 @@ void OcrIndexDBusPrivate::initialize()
     // This must be done before any incremental task can complete and clear the Dirty state
     const IndexUtility::IndexState state = runtime->stateStore().getIndexState();
     if (state != IndexUtility::IndexState::Clean) {
-        qInfo() << "OcrIndexDBus: Dirty state detected at startup, setting recovery pending flag";
+        qCInfo(logIndex) << "OcrIndexDBus: Dirty state detected at startup, setting recovery pending flag";
         runtime->taskManager()->setRecoveryPending(true);
     }
 }
@@ -88,19 +89,19 @@ void OcrIndexDBusPrivate::initConnect()
                      });
     QObject::connect(IndexUtility::AnythingConfigWatcher::instance(), &IndexUtility::AnythingConfigWatcher::rebuildRequired,
                      q, [this](const QString &reason) {
-                         qInfo() << "OcrIndexDBus: ANYTHING config changed, marking rebuild required. reason:" << reason;
+                         qCInfo(logIndex) << "OcrIndexDBus: ANYTHING config changed, marking rebuild required. reason:" << reason;
                          runtime->stateStore().setNeedsRebuild(true);
                      });
     QObject::connect(IndexUtility::DlnfsConfigWatcher::instance(), &IndexUtility::DlnfsConfigWatcher::rebuildRequired,
                      q, [this](const QString &reason) {
-                         qInfo() << "OcrIndexDBus: DLNFS config changed, marking rebuild required. reason:" << reason;
+                         qCInfo(logIndex) << "OcrIndexDBus: DLNFS config changed, marking rebuild required. reason:" << reason;
                          runtime->stateStore().setNeedsRebuild(true);
                      });
 }
 
 void OcrIndexDBusPrivate::handleMonitoring(bool start)
 {
-    qInfo() << "OcrIndexDBus: FS event monitoring state changed to:" << start;
+    qCInfo(logIndex) << "OcrIndexDBus: FS event monitoring state changed to:" << start;
     if (!start) {
         runtime->fsEventController()->stopFSMonitoring();
         return;
@@ -115,17 +116,17 @@ void OcrIndexDBusPrivate::handleSilentStart()
     std::call_once(flag, [this]() {
         const QStringList pathsToProcess = defaultPathsToProcess();
         if (pathsToProcess.isEmpty()) {
-            qWarning() << "OcrIndexDBus: No configured paths available for silent refresh";
+            qCWarning(logIndex) << "OcrIndexDBus: No configured paths available for silent refresh";
             return;
         }
 
         if (!canSilentlyRefreshIndex(pathsToProcess.first())) {
-            qWarning() << "OcrIndexDBus: Unable to refresh index, task already running for:" << pathsToProcess.first();
+            qCWarning(logIndex) << "OcrIndexDBus: Unable to refresh index, task already running for:" << pathsToProcess.first();
             return;
         }
 
         if (!q->IndexDatabaseExists()) {
-            qInfo() << "OcrIndexDBus: Index database does not exist, starting create task for:" << pathsToProcess;
+            qCInfo(logIndex) << "OcrIndexDBus: Index database does not exist, starting create task for:" << pathsToProcess;
             runtime->taskManager()->startTask(IndexTask::Type::Create, pathsToProcess);
             return;
         }
@@ -135,12 +136,12 @@ void OcrIndexDBusPrivate::handleSilentStart()
         const bool needsRebuild = runtime->stateStore().needsRebuild();
 
         if (needsRebuild) {
-            qInfo() << "OcrIndexDBus: Config changed, clearing needsRebuild flag";
+            qCInfo(logIndex) << "OcrIndexDBus: Config changed, clearing needsRebuild flag";
             runtime->stateStore().setNeedsRebuild(false);
         }
 
         if (needsRebuild || needsRecovery) {
-            qInfo() << "OcrIndexDBus: Starting update task - needsRebuild:" << needsRebuild
+            qCInfo(logIndex) << "OcrIndexDBus: Starting update task - needsRebuild:" << needsRebuild
                      << "needsRecovery:" << needsRecovery << "for:" << pathsToProcess;
             // 内部恢复（Dirty/needsRebuild）静默更新：跳过全库清理，见 UpdateIndexHandler 注释
             runtime->taskManager()->startTask(IndexTask::Type::Update, pathsToProcess,
@@ -148,7 +149,7 @@ void OcrIndexDBusPrivate::handleSilentStart()
             return;
         }
 
-        qInfo() << "OcrIndexDBus: Clean state and no config changes, skipping global update";
+        qCInfo(logIndex) << "OcrIndexDBus: Clean state and no config changes, skipping global update";
     });
 }
 
@@ -185,7 +186,7 @@ void OcrIndexDBus::cleanup()
     const bool hasUnfinishedWork = d->runtime->taskManager()->hasRunningTask()
             || d->runtime->taskManager()->hasQueuedTasks();
     if (hasUnfinishedWork) {
-        qWarning() << "OcrIndexDBus: Service cleanup with unfinished indexing work, marking state as dirty";
+        qCWarning(logIndex) << "OcrIndexDBus: Service cleanup with unfinished indexing work, marking state as dirty";
         d->runtime->stateStore().setIndexState(IndexUtility::IndexState::Dirty);
     }
 
@@ -236,14 +237,14 @@ bool OcrIndexDBus::IndexDatabaseExists()
     }
 
     if (!d->runtime->stateStore().isCompatibleVersion()) {
-        qWarning() << "OcrIndexDBus: Index database exists but version is incompatible."
+        qCWarning(logIndex) << "OcrIndexDBus: Index database exists but version is incompatible."
                     << "Current version:" << d->runtime->profile().runtimeIndexVersion()
                     << "Stored version:" << d->runtime->stateStore().getIndexVersion();
         return false;
     }
 
     if (d->runtime->stateStore().getLastUpdateTime().isEmpty()) {
-        qWarning() << "OcrIndexDBus: Last update time is empty, index may be corrupted";
+        qCWarning(logIndex) << "OcrIndexDBus: Last update time is empty, index may be corrupted";
         return false;
     }
 
@@ -262,17 +263,17 @@ bool OcrIndexDBus::ProcessFileChanges(const QStringList &createdFiles,
     bool tasksQueued = false;
 
     if (!deletedFiles.isEmpty()) {
-        qInfo() << "OcrIndexDBus: Processing" << deletedFiles.size() << "deleted files";
+        qCInfo(logIndex) << "OcrIndexDBus: Processing" << deletedFiles.size() << "deleted files";
         tasksQueued = d->runtime->taskManager()->startFileListTask(IndexTask::Type::RemoveFileList, deletedFiles) || tasksQueued;
     }
 
     if (!createdFiles.isEmpty()) {
-        qInfo() << "OcrIndexDBus: Processing" << createdFiles.size() << "created files";
+        qCInfo(logIndex) << "OcrIndexDBus: Processing" << createdFiles.size() << "created files";
         tasksQueued = d->runtime->taskManager()->startFileListTask(IndexTask::Type::CreateFileList, createdFiles) || tasksQueued;
     }
 
     if (!modifiedFiles.isEmpty()) {
-        qInfo() << "OcrIndexDBus: Processing" << modifiedFiles.size() << "modified files";
+        qCInfo(logIndex) << "OcrIndexDBus: Processing" << modifiedFiles.size() << "modified files";
         tasksQueued = d->runtime->taskManager()->startFileListTask(IndexTask::Type::UpdateFileList, modifiedFiles) || tasksQueued;
     }
 
@@ -282,11 +283,11 @@ bool OcrIndexDBus::ProcessFileChanges(const QStringList &createdFiles,
 bool OcrIndexDBus::ProcessFileMoves(const QHash<QString, QString> &movedFiles)
 {
     if (movedFiles.isEmpty()) {
-        qDebug() << "OcrIndexDBus: No file moves to process";
+        qCDebug(logIndex) << "OcrIndexDBus: No file moves to process";
         return false;
     }
 
-    qInfo() << "OcrIndexDBus: Processing" << movedFiles.size() << "moved files";
+    qCInfo(logIndex) << "OcrIndexDBus: Processing" << movedFiles.size() << "moved files";
     return d->runtime->taskManager()->startFileMoveTask(movedFiles);
 }
 
@@ -309,7 +310,7 @@ QVariantMap OcrIndexDBus::GetIndexStatus()
 bool OcrIndexDBus::ForceUpdateIndex(const QStringList &paths, const QVariantMap &options)
 {
     const bool manual = options.value("manual", true).toBool();
-    qInfo() << "OcrIndexDBus: Force update index requested for" << paths.size() << "paths"
+    qCInfo(logIndex) << "OcrIndexDBus: Force update index requested for" << paths.size() << "paths"
              << "manual:" << manual;
 
     bool exists = IndexDatabaseExists();
@@ -324,7 +325,7 @@ bool OcrIndexDBus::ForceUpdateIndex(const QStringList &paths, const QVariantMap 
 void OcrIndexDBusPrivate::initializeSupportedExtensions()
 {
     m_currentSupportedExtensions = TextIndexConfig::instance().supportedOcrImageExtensions();
-    qInfo() << "OcrIndexDBus: Initialized supported OCR image extensions (" << m_currentSupportedExtensions.size() << "):"
+    qCInfo(logIndex) << "OcrIndexDBus: Initialized supported OCR image extensions (" << m_currentSupportedExtensions.size() << "):"
              << m_currentSupportedExtensions;
 }
 
@@ -335,18 +336,18 @@ void OcrIndexDBusPrivate::handleConfigChanged()
     const QSet<QString> newExtensionsSet(newSupportedExtensions.begin(), newSupportedExtensions.end());
 
     if (currentExtensionsSet != newExtensionsSet) {
-        qInfo() << "OcrIndexDBus: Supported OCR image extensions changed from" << m_currentSupportedExtensions.size()
+        qCInfo(logIndex) << "OcrIndexDBus: Supported OCR image extensions changed from" << m_currentSupportedExtensions.size()
                  << "to" << newSupportedExtensions.size() << "extensions";
         m_currentSupportedExtensions = newSupportedExtensions;
 
         const QStringList pathsToProcess = defaultPathsToProcess();
         if (q->IndexDatabaseExists()) {
-            qInfo() << "OcrIndexDBus: Starting index update task due to supported OCR image extensions change for paths:" << pathsToProcess;
+            qCInfo(logIndex) << "OcrIndexDBus: Starting index update task due to supported OCR image extensions change for paths:" << pathsToProcess;
             // 内部配置变更更新：跳过全库清理，见 UpdateIndexHandler 注释
             runtime->taskManager()->startTask(IndexTask::Type::Update, pathsToProcess,
                                               IndexTask::Grade::None, false, true);
         } else {
-            qWarning() << "OcrIndexDBus: Cannot start index update task, index database does not exist";
+            qCWarning(logIndex) << "OcrIndexDBus: Cannot start index update task, index database does not exist";
         }
     }
 }
