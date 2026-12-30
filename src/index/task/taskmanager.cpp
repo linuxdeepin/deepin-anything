@@ -185,15 +185,14 @@ bool TaskManager::startTask(IndexTask::Type type, const QString &path)
 
 // 多路径版本的startTask实现
 bool TaskManager::startTask(IndexTask::Type type, const QStringList &pathList,
-                            IndexTask::Grade grade, bool forceBypass, bool skipStaleCleanup)
+                            IndexTask::Grade grade, bool forceBypass)
 {
     Q_ASSERT_X(type == IndexTask::Type::Create || type == IndexTask::Type::Update,
                "Type error", "Only create and update supported");
 
     qCInfo(logIndex) << "[TaskManager::startTask] Multi-path task request - type:" << static_cast<int>(type)
              << "paths:" << pathList.size()
-             << "grade:" << static_cast<int>(grade) << "forceBypass:" << forceBypass
-             << "skipStaleCleanup:" << skipStaleCleanup;
+             << "grade:" << static_cast<int>(grade) << "forceBypass:" << forceBypass;
 
     // 如果 grade 未指定，自动判定
     if (grade == IndexTask::Grade::None) {
@@ -264,7 +263,6 @@ bool TaskManager::startTask(IndexTask::Type type, const QStringList &pathList,
         item.type = type;
         item.grade = grade;
         item.forceBypass = forceBypass;
-        item.skipStaleCleanup = skipStaleCleanup;
         item.path = primaryPath;
         item.pathList = pathList;
         if (tryEnqueueIfBlocked(grade, forceBypass, item))
@@ -290,7 +288,6 @@ bool TaskManager::startTask(IndexTask::Type type, const QStringList &pathList,
         item.type = type;
         item.grade = grade;
         item.forceBypass = forceBypass;
-        item.skipStaleCleanup = skipStaleCleanup;
         item.path = primaryPath;   // 保留主路径用于兼容现有代码
         item.pathList = pathList;   // 保存所有路径
         taskQueue.enqueue(item);
@@ -320,16 +317,30 @@ bool TaskManager::startTask(IndexTask::Type type, const QStringList &pathList,
     }
 
     // 获取对应的任务处理器
-    TaskHandler handler = getTaskHandler(type, skipStaleCleanup);
+    TaskHandler handler = getTaskHandler(type, pathList);
     if (!handler) {
         qCCritical(logIndex) << "[TaskManager::startTask] Unknown task type:" << static_cast<int>(type);
         return false;
     }
 
     Q_ASSERT(!currentTask);
+    // Update（非 Create 续建）由多路径 handler 一次性处理整个 pathList，共享 reader/writer
+    // 与 seen 位图，所有根遍历完成后统一做未 seen 条目清理；Create/CreateResume 仍按路径循环。
+    const bool multiPathUpdate = (type == IndexTask::Type::Update)
+            && !(m_context && m_context->stateStore() && m_context->stateStore()->isCreateInProgress());
     // 创建新的任务对象，使用路径列表作为输入
     // 注意：为了最小修改现有代码，我们仍然将主路径作为任务路径，但在handler中会使用整个路径列表
-    IndexTask *task = new IndexTask(type, primaryPath, [handler, pathList](const QString &, TaskState &state) -> HandlerResult {
+    IndexTask *task = new IndexTask(type, primaryPath, [handler, pathList, multiPathUpdate](const QString &primaryPath, TaskState &state) -> HandlerResult {
+        if (multiPathUpdate) {
+            qCDebug(logIndex) << "[TaskManager::startTask] Executing multi-path update handler for"
+                              << pathList.size() << "paths";
+            HandlerResult result = handler(primaryPath, state);
+            qCInfo(logIndex) << "[TaskManager::startTask] Update handler execution completed - success:"
+                             << result.success << "interrupted:" << result.interrupted
+                             << "fatal:" << result.fatal << "indexChanged:" << result.indexChanged;
+            return result;
+        }
+
         qCDebug(logIndex) << "[TaskManager::startTask] Executing task handler for" << pathList.size() << "paths";
         HandlerResult finalResult { true, false, false, false };
 
@@ -557,7 +568,7 @@ bool TaskManager::startFileMoveTask(const QHash<QString, QString> &movedFiles)
     return true;
 }
 
-TaskHandler TaskManager::getTaskHandler(IndexTask::Type type, bool skipStaleCleanup)
+TaskHandler TaskManager::getTaskHandler(IndexTask::Type type, const QStringList &pathList)
 {
     if (!m_context)
         return nullptr;
@@ -568,7 +579,9 @@ TaskHandler TaskManager::getTaskHandler(IndexTask::Type type, bool skipStaleClea
     case IndexTask::Type::Update:
         if (m_context->stateStore() && m_context->stateStore()->isCreateInProgress())
             return TaskHandlers::CreateResumeHandler(*m_context);
-        return TaskHandlers::UpdateIndexHandler(*m_context, skipStaleCleanup);
+        if (!pathList.isEmpty())
+            return TaskHandlers::UpdateIndexHandler(*m_context, pathList);
+        return TaskHandlers::UpdateIndexHandler(*m_context);
     default:
         qCWarning(logIndex) << "[TaskManager::getTaskHandler] Unknown task type:" << static_cast<int>(type);
         return nullptr;
@@ -830,9 +843,9 @@ void TaskManager::startQueuedTask(const TaskQueueItem &item)
     } else if (item.type == IndexTask::Type::MoveFileList) {
         startFileMoveTask(item.movedFiles);
     } else if (!item.pathList.isEmpty()) {
-        startTask(item.type, item.pathList, item.grade, item.forceBypass, item.skipStaleCleanup);
+        startTask(item.type, item.pathList, item.grade, item.forceBypass);
     } else {
-        startTask(item.type, QStringList { item.path }, item.grade, item.forceBypass, item.skipStaleCleanup);
+        startTask(item.type, QStringList { item.path }, item.grade, item.forceBypass);
     }
 }
 

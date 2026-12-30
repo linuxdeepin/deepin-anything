@@ -31,6 +31,9 @@ public:
     virtual void traverse(TaskState &state, const FileHandler &handler) = 0;
     virtual qint64 totalCount() { return 0; }
     virtual QString name() { return ""; }
+    // 遍历过程中无法确认存在性的目录/路径前缀（权限不足、跳过子树等），
+    // 对账删除阶段必须跳过这些前缀下的条目，避免误删有效文档。
+    virtual QStringList protectedPrefixes() const { return {}; }
 };
 
 // 文件系统遍历提供者
@@ -40,11 +43,16 @@ public:
     FileSystemProvider(IndexProfile profile, const QString &rootPath);
     void traverse(TaskState &state, const FileHandler &handler) override;
     QString name() override { return "FileSystemProvider"; }
+    QStringList protectedPrefixes() const override { return m_protectedPrefixes; }
 
 private:
+    void recordProtectedPrefix(const QString &path);
+
     IndexProfile m_profile;
+    IndexProfile::ScopeChecker m_scopeChecker;
     QString m_rootPath;
     PathExcludeMatcher m_excludeMatcher;   // per-profile 黑名单（filename: anything + 索引目录），无 pattern 时不过滤
+    QStringList m_protectedPrefixes;   // 本次遍历中未能确认的目录/路径前缀
 };
 
 // 直接文件列表提供者
@@ -73,6 +81,7 @@ public:
 
 private:
     IndexProfile m_profile;
+    IndexProfile::ScopeChecker m_scopeChecker;
     QStringList m_pathList;
     PathExcludeMatcher m_excludeMatcher;   // per-profile 黑名单（filename: anything + 索引目录），无 pattern 时不过滤
 };

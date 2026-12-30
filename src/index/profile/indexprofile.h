@@ -93,6 +93,7 @@ public:
     using DirectoryProvider = std::function<QString()>;
     using AvailabilityChecker = std::function<bool()>;
     using ScopeChecker = std::function<bool(const QString &)>;
+    using ScopeCheckerFactory = std::function<ScopeChecker()>;
     using CandidateChecker = std::function<bool(const QString &)>;
     using AnythingSearchOptionsProvider = std::function<AnythingSearchOptions()>;
     using ChecksumProvider = std::function<QString(const QString &filePath)>;
@@ -122,6 +123,9 @@ public:
         ChecksumProvider checksum;
         TextCacheLookup textCache;
         AnalyzerProvider analyzer;
+        // 任务级 scope 判定器工厂：每次任务调用一次，内部缓存 availability/roots/黑名单，
+        // 避免每路径触发 dfm-search 的 indexExists+listAll 等重操作。
+        ScopeCheckerFactory scopeCheckerFactory;
     };
 
     /// 能力与语义声明（文档/索引行为的自描述）
@@ -151,6 +155,15 @@ public:
     bool isIndexAvailable() const;
     int runtimeIndexVersion() const;
     bool isPathInScope(const QString &path) const;
+
+    /**
+     * @brief 创建任务级 scope 判定器（低成本全路径判定）
+     *
+     * 每个 Update/遍历任务调用一次：构造时检查一次索引可用性并快照
+     * defaultIndexedDirectory / blacklist；之后的每条路径只做纯字符串前缀
+     * 与黑名单匹配，不再触发 dfm-search 的 per-call indexExists/listAll。
+     */
+    ScopeChecker createScopeChecker() const;
     bool isCandidateFile(const QString &path) const;
     AnythingSearchOptions anythingSearchOptions() const;
     bool supportsAnything() const;
